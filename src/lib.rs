@@ -17,7 +17,7 @@
 //! There are three ways to build on these:
 //!
 //! - **Wrap.** A type that holds a [`Model`] and is a [`Model`], or holds [`Tools`] and is
-//!   [`Tools`]: retries, caching, fallbacks, timeouts.
+//!   [`Tools`]: caching, fallbacks, and the shipped `Retry` and `Timeout` (the `tokio` feature).
 //! - **Combine.** [`Agent::tool`], [`Agent::tools`] and [`Agent::hook`] add to what an agent has.
 //!   An agent is itself a tool ([`Agent::into_tool`]).
 //! - **Steer.** A [`Hook`] sees every step, and can change it, refuse it or pause the run for a
@@ -33,6 +33,8 @@
 //!   speaks the `OpenAI` chat completions format. Adds reqwest, which runs on Tokio.
 //! - `schemars`, off by default: `tool` and `Agent::extract`, which work out JSON Schemas from
 //!   Rust types.
+//! - `tokio`, off by default: `Retry` and `Timeout`, which wrap a [`Model`], an [`Embed`], a
+//!   [`Tool`] or [`Tools`] to try a failed call again and to give up on a slow one.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -45,8 +47,12 @@ mod join;
 mod message;
 mod model;
 mod request;
+#[cfg(feature = "tokio")]
+mod retry;
 mod store;
 mod thread;
+#[cfg(feature = "tokio")]
+mod timeout;
 mod tool;
 
 pub use agent::{Agent, Outcome, SubAgent};
@@ -58,8 +64,14 @@ pub use hook::{Decision, Hook};
 pub use message::{Assistant, Message, Reasoning, ToolCall, ToolResult};
 pub use model::{Delta, DeltaSink, Embed, Model};
 pub use request::{Output, Request, Response, Usage};
+#[cfg(feature = "tokio")]
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+pub use retry::{Backoff, Doubling, Retry};
 pub use store::{MemoryStore, Persist, Store};
 pub use thread::{State, Thread};
+#[cfg(feature = "tokio")]
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+pub use timeout::Timeout;
 #[cfg(feature = "schemars")]
 pub use tool::tool;
 pub use tool::{Context, FnTool, One, Tool, ToolSpec, Tools};

@@ -130,3 +130,9 @@ pub trait Embed {
     )]
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, Error>;
 }
+
+impl<E: Embed> Embed for &E {
+    async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, Error> {
+        (**self).embed(texts).await
+    }
+}
