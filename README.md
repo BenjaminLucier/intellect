@@ -44,6 +44,14 @@ let model = Retry::new(Timeout::new(model, Duration::from_secs(30))).attempts(5)
 let agent = Agent::new(model).tool(Timeout::new(search, Duration::from_secs(10)));
 ```
 
+Two hooks keep a long thread within the model's context window. `DropOldest` drops the oldest
+messages once the thread is over a limit, and `Summarize` has a model, the agent's own or a
+cheaper one, write a summary in their place. The limit is a number of messages:
+
+```rust
+let agent = Agent::new(model).hook(Summarize::new(cheap_model, 40));
+```
+
 With the `macros` feature, `#[tool]` makes a tool of a function: its name and doc comment
 describe the tool, and its parameters, with their own doc comments, are what the model fills in.
 
