@@ -2,8 +2,9 @@
 name = "intellect"
 version = "0.0.3"
 edition = "2024"
-# Async closures and `AsyncFn` (1.85). The MSRV job checks it; raised only in its own commit.
-rust-version = "1.85"
+# What rmcp, behind the `mcp` feature, needs. The MSRV job checks it; raised only in its own
+# commit.
+rust-version = "1.88"
 description = "A minimal, pluggable skeleton for building agentic applications in Rust."
 readme = "README.md"
 license = "MIT OR Apache-2.0"
