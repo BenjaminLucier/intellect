@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/BenjaminLucier/intellect/compare/v0.0.4...v0.0.5) - 2026-12-10
+
+### Added
+
+- add the #[tool] attribute ([#9](https://github.com/BenjaminLucier/intellect/pull/9))
+
 ## [0.0.4](https://github.com/BenjaminLucier/intellect/compare/v0.0.3...v0.0.4) - 2026-12-10
 
 ### Added
