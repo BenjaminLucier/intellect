@@ -1,0 +1,44 @@
+# intellect
+
+A minimal, pluggable skeleton for building agentic applications in Rust: a few traits, and
+small default implementations of each. Text only.
+
+```sh
+cargo add intellect --features completions,schemars
+```
+
+```rust
+use intellect::{Agent, Completions, Thread, tool};
+
+let model = Completions::new("https://openrouter.ai/api/v1", "anthropic/claude-sonnet-5.5")
+    .api_key(key);
+let agent = Agent::new(model)
+    .system("You are a careful calculator.")
+    .tool(tool("add", "Adds two whole numbers.", async |Add { a, b }| Ok::<_, Error>(a + b)));
+
+let mut thread = Thread::new();
+thread.user("What is 2 + 3?");
+let answer = agent.run(&mut thread).await?.done()?;
+```
+
+| Trait | What it is | Shipped |
+|---|---|---|
+| `Model` | one request in, one reply out | `Completions` (the `completions` feature) |
+| `Embed` | texts in, vectors out | `Completions` |
+| `Tool`, `Tools` | what the model can call | `FnTool`, `SubAgent` |
+| `Hook` | watches and steers a run | `Persist` |
+| `Store` | where threads are kept | `MemoryStore` |
+
+Everything else is built from these: wrap a `Model` or `Tools` for retries and fallbacks, add
+tools and hooks to an agent, and use a hook to change, refuse or pause any step. The core needs
+no async runtime and depends only on serde, `serde_json` and thiserror.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this project by you, as defined in the
+Apache-2.0 license, shall be dual licensed as above, without any additional
+terms or conditions.

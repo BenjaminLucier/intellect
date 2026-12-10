@@ -1,0 +1,410 @@
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use crate::join::join_all;
+use crate::{
+    Assistant, Context, Decision, Error, Hook, Message, Model, One, Output, Persist, Request,
+    Thread, Tool, ToolCall, ToolResult, ToolSpec, Tools,
+};
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The model gave its answer: this text.
+    Done(String),
+    /// A hook paused the run before these tool calls, the first of which it wants a person to
+    /// decide on. Run the thread again to go on.
+    Paused(Vec<ToolCall>),
+    /// The model was called this many times and still wanted more tools.
+    StepLimit(usize),
+}
+
+impl Outcome {
+    /// The answer of a run that had to finish.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Paused`] or [`Error::StepLimit`] when it didn't.
+    pub fn done(self) -> Result<String, Error> {
+        match self {
+            Self::Done(text) => Ok(text),
+            Self::Paused(_) => Err(Error::Paused),
+            Self::StepLimit(steps) => Err(Error::StepLimit(steps)),
+        }
+    }
+}
+
+/// A model, the tools it may call and the hooks that watch it, run as a loop: call the model,
+/// run the tools it asks for, give it the results, until it answers without asking for any.
+///
+/// An agent holds nothing about any conversation. That is all in the [`Thread`], so one agent
+/// can run many threads, at the same time if need be.
+///
+/// ```
+/// use intellect::{Agent, Assistant, Error, Model, Request, Response, Thread};
+///
+/// /// Stands in for a call to a model.
+/// struct Fixed;
+///
+/// impl Model for Fixed {
+///     async fn complete(&self, _: &Request) -> Result<Response, Error> {
+///         Ok(Assistant::text("Paris").into())
+///     }
+/// }
+///
+/// # async fn example() -> Result<(), Error> {
+/// let agent = Agent::new(Fixed).system("Answer in one word.");
+///
+/// let mut thread = Thread::new();
+/// thread.user("What is the capital of France?");
+/// let answer = agent.run(&mut thread).await?.done()?;
+///
+/// assert_eq!(answer, "Paris");
+/// assert_eq!(thread.messages.len(), 2);
+/// # Ok(())
+/// # }
+/// ```
+pub struct Agent<M, T = (), H = ()> {
+    model: M,
+    tools: T,
+    hooks: H,
+    system: String,
+    max_steps: usize,
+    extra: Map<String, Value>,
+}
+
+impl<M> Agent<M> {
+    /// An agent with no tools, no hooks, no system prompt and a limit of 32 steps.
+    pub fn new(model: M) -> Self {
+        Self {
+            model,
+            tools: (),
+            hooks: (),
+            system: String::new(),
+            max_steps: 32,
+            extra: Map::new(),
+        }
+    }
+}
+
+impl<M, T, H> Agent<M, T, H> {
+    /// Sets the system prompt.
+    #[must_use]
+    pub fn system(mut self, system: impl Into<String>) -> Self {
+        self.system = system.into();
+        self
+    }
+
+    /// Sets how many times one run may call the model. A run that gets there ends with
+    /// [`Outcome::StepLimit`].
+    ///
+    /// The limit is this agent's alone. A sub-agent has its own, and its whole run is one tool
+    /// call to the agent above it. A limit across several agents is a [`Hook`] they share.
+    #[must_use]
+    pub fn max_steps(mut self, max_steps: usize) -> Self {
+        self.max_steps = max_steps;
+        self
+    }
+
+    /// Sets a parameter that goes into every [`Request::extra`], such as a temperature.
+    #[must_use]
+    pub fn extra(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extra.insert(name.into(), value.into());
+        self
+    }
+
+    /// Adds a tool.
+    pub fn tool<X>(self, tool: X) -> Agent<M, (T, One<X>), H> {
+        self.tools(One(tool))
+    }
+
+    /// Adds a set of tools.
+    pub fn tools<X>(self, tools: X) -> Agent<M, (T, X), H> {
+        Agent {
+            model: self.model,
+            tools: (self.tools, tools),
+            hooks: self.hooks,
+            system: self.system,
+            max_steps: self.max_steps,
+            extra: self.extra,
+        }
+    }
+
+    /// Adds a hook. Hooks run in the order they were added.
+    pub fn hook<X>(self, hook: X) -> Agent<M, T, (H, X)> {
+        Agent {
+            model: self.model,
+            tools: self.tools,
+            hooks: (self.hooks, hook),
+            system: self.system,
+            max_steps: self.max_steps,
+            extra: self.extra,
+        }
+    }
+
+    /// Saves every thread the agent runs to `store`, with the [`Persist`] hook. Pass `&store`
+    /// or an `Arc` to keep the store for loading.
+    pub fn store<X>(self, store: X) -> Agent<M, T, (H, Persist<X>)> {
+        self.hook(Persist(store))
+    }
+
+    /// Makes the agent a [`Tool`] that another agent can call with a prompt, and which
+    /// returns this agent's answer. Each call runs on a new thread.
+    pub fn into_tool(
+        self,
+        name: impl Into<String>,
+        description: impl Into<String>,
+    ) -> SubAgent<M, T, H> {
+        SubAgent {
+            agent: self,
+            name: name.into(),
+            description: description.into(),
+        }
+    }
+}
+
+impl<M: Model, T, H> Agent<M, T, H> {
+    /// Runs the thread until the model answers, a hook pauses it or the step limit is
+    /// reached. Everything the run produces is added to the thread.
+    ///
+    /// A thread that was paused goes on from the tool calls it stopped before.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Model`] when a model call fails, and whatever a hook returns. A tool's error
+    /// doesn't stop the run: the model is told.
+    pub async fn run<S>(&self, thread: &mut Thread<S>) -> Result<Outcome, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+    {
+        self.run_for(thread, None).await
+    }
+
+    /// Runs the thread and reads the answer as an `O`. `schema` is the JSON Schema of `O`,
+    /// which the model is told to fit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Agent::run`]; [`Error::Paused`] or [`Error::StepLimit`] when the run didn't
+    /// finish; and [`Error::Json`] when the answer isn't an `O`.
+    pub async fn extract_with<S, O>(
+        &self,
+        thread: &mut Thread<S>,
+        schema: Value,
+    ) -> Result<O, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+        O: DeserializeOwned,
+    {
+        let output = Output {
+            name: "output".into(),
+            schema,
+        };
+        let answer = self.run_for(thread, Some(&output)).await?.done()?;
+        serde_json::from_str(&answer).map_err(Error::json)
+    }
+
+    /// Runs the thread and reads the answer as an `O`, whose schema the model is told to fit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Agent::extract_with`].
+    #[cfg(feature = "schemars")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "schemars")))]
+    pub async fn extract<S, O>(&self, thread: &mut Thread<S>) -> Result<O, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+        O: DeserializeOwned + schemars::JsonSchema,
+    {
+        self.extract_with(thread, crate::tool::schema_of::<O>())
+            .await
+    }
+
+    async fn run_for<S>(
+        &self,
+        thread: &mut Thread<S>,
+        output: Option<&Output>,
+    ) -> Result<Outcome, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+    {
+        match self.steps(thread, output).await {
+            Ok(outcome) => {
+                self.hooks.on_end(thread, &outcome).await?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                self.hooks.on_error(thread, &error).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn steps<S>(
+        &self,
+        thread: &mut Thread<S>,
+        output: Option<&Output>,
+    ) -> Result<Outcome, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+    {
+        self.hooks.on_start(thread).await?;
+        let specs = self.tools.specs();
+        let mut steps = 0;
+        loop {
+            let pending = thread.pending_calls();
+            if !pending.is_empty() {
+                if let Some(paused) = self.run_tools(thread, &pending, &specs).await? {
+                    return Ok(Outcome::Paused(paused));
+                }
+            }
+
+            if steps == self.max_steps {
+                return Ok(Outcome::StepLimit(steps));
+            }
+            steps += 1;
+
+            let mut request = Request {
+                system: self.system.clone(),
+                messages: thread.messages.clone(),
+                tools: specs.clone(),
+                output: output.cloned(),
+                extra: self.extra.clone(),
+            };
+            self.hooks.before_model(thread, &mut request).await?;
+            let mut response = self.model.complete(&request).await?;
+            self.hooks.after_model(thread, &mut response).await?;
+
+            let Assistant {
+                text, tool_calls, ..
+            } = &response.message;
+            let answer = tool_calls.is_empty().then(|| text.clone());
+            self.push(thread, Message::Assistant(response.message))
+                .await?;
+            if let Some(answer) = answer {
+                return Ok(Outcome::Done(answer));
+            }
+        }
+    }
+
+    /// Runs `calls` and adds their results to the thread. Calls next to each other run at the
+    /// same time, except a sequential tool's, which run alone. Returns the calls that were
+    /// not run when a hook pauses.
+    async fn run_tools<S>(
+        &self,
+        thread: &mut Thread<S>,
+        calls: &[ToolCall],
+        specs: &[ToolSpec],
+    ) -> Result<Option<Vec<ToolCall>>, Error>
+    where
+        T: Tools<S>,
+        H: Hook<S>,
+    {
+        let sequential = |call: &ToolCall| {
+            specs
+                .iter()
+                .any(|spec| spec.name == call.name && spec.sequential)
+        };
+
+        let mut start = 0;
+        while start < calls.len() {
+            let mut end = start + 1;
+            if !sequential(&calls[start]) {
+                while end < calls.len() && !sequential(&calls[end]) {
+                    end += 1;
+                }
+            }
+
+            // Nothing in the batch runs until every call in it has been decided.
+            let mut batch = Vec::with_capacity(end - start);
+            for call in &calls[start..end] {
+                let mut call = call.clone();
+                match self.hooks.before_tool(thread, &mut call).await? {
+                    Decision::Run => batch.push((call, None)),
+                    Decision::Refuse(reason) => {
+                        let refused = ToolResult::error(&call.id, reason);
+                        batch.push((call, Some(refused)));
+                    }
+                    Decision::Pause => return Ok(Some(calls[start..].to_vec())),
+                }
+            }
+
+            let results = {
+                let (tools, thread_id, state) = (&self.tools, thread.id.as_str(), &thread.state);
+                join_all(batch.iter().map(|(call, refused)| async move {
+                    if let Some(refused) = refused {
+                        return refused.clone();
+                    }
+                    let context = Context {
+                        thread_id,
+                        call_id: &call.id,
+                        state,
+                    };
+                    match tools.call(&context, &call.name, &call.arguments).await {
+                        Some(Ok(output)) => ToolResult::ok(&call.id, output),
+                        Some(Err(error)) => ToolResult::error(&call.id, error.chain()),
+                        None => ToolResult::error(
+                            &call.id,
+                            format!("no tool is called {:?}", call.name),
+                        ),
+                    }
+                }))
+                .await
+            };
+
+            for ((call, _), mut result) in batch.iter().zip(results) {
+                self.hooks.after_tool(thread, call, &mut result).await?;
+                self.push(thread, Message::Tool(result)).await?;
+            }
+            start = end;
+        }
+        Ok(None)
+    }
+
+    async fn push<S>(&self, thread: &mut Thread<S>, message: Message) -> Result<(), Error>
+    where
+        H: Hook<S>,
+    {
+        thread.messages.push(message);
+        let message = thread.messages.last().expect("it was just pushed");
+        self.hooks.on_message(thread, message).await
+    }
+}
+
+/// An [`Agent`] as a [`Tool`], made by [`Agent::into_tool`].
+pub struct SubAgent<M, T, H> {
+    agent: Agent<M, T, H>,
+    name: String,
+    description: String,
+}
+
+impl<S, M: Model, T: Tools, H: Hook> Tool<S> for SubAgent<M, T, H> {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            &self.name,
+            &self.description,
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "What to ask or tell the agent."}
+                },
+                "required": ["prompt"]
+            }),
+        )
+    }
+
+    async fn call(&self, _: &Context<'_, S>, arguments: Value) -> Result<String, Error> {
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::json("the arguments have no \"prompt\" string"))?;
+        let mut thread = Thread::new();
+        thread.user(prompt);
+        self.agent.run(&mut thread).await?.done()
+    }
+}

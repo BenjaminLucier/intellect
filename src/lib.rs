@@ -1,0 +1,64 @@
+//! A minimal, pluggable skeleton for building agentic applications.
+//!
+//! The crate is a few traits and one small implementation of each. Everything else, from a data
+//! extractor to a coding harness, is put together from them.
+//!
+//! | Trait | What it is | Shipped |
+//! |---|---|---|
+//! | [`Model`] | one request in, one reply out | `Completions` (the `completions` feature) |
+//! | [`Embed`] | texts in, vectors out | `Completions` |
+//! | [`Tool`], [`Tools`] | what the model can call | [`FnTool`], [`SubAgent`] |
+//! | [`Hook`] | watches and steers a run | [`Persist`] |
+//! | [`Store`] | where threads are kept | [`MemoryStore`] |
+//!
+//! An [`Agent`] runs the loop: call the model, run the tools it asks for, until it answers. A
+//! [`Thread`] is one conversation, with your own state, and holds everything a run needs.
+//!
+//! There are three ways to build on these:
+//!
+//! - **Wrap.** A type that holds a [`Model`] and is a [`Model`], or holds [`Tools`] and is
+//!   [`Tools`]: retries, caching, fallbacks, timeouts.
+//! - **Combine.** [`Agent::tool`], [`Agent::tools`] and [`Agent::hook`] add to what an agent has.
+//!   An agent is itself a tool ([`Agent::into_tool`]).
+//! - **Steer.** A [`Hook`] sees every step, and can change it, refuse it or pause the run for a
+//!   person.
+//!
+//! Text only: there are no image, audio or video types. The core needs no async runtime; tool
+//! calls that a model makes together run at the same time on the task that awaits the run.
+//!
+//! # Features
+//!
+//! - `completions`, off by default: `Completions`, a [`Model`] and [`Embed`] for any server that
+//!   speaks the `OpenAI` chat completions format. Adds reqwest, which runs on Tokio.
+//! - `schemars`, off by default: `tool` and `Agent::extract`, which work out JSON Schemas from
+//!   Rust types.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+mod agent;
+#[cfg(feature = "completions")]
+mod completions;
+mod error;
+mod hook;
+mod join;
+mod message;
+mod model;
+mod request;
+mod store;
+mod thread;
+mod tool;
+
+pub use agent::{Agent, Outcome, SubAgent};
+#[cfg(feature = "completions")]
+#[cfg_attr(docsrs, doc(cfg(feature = "completions")))]
+pub use completions::Completions;
+pub use error::Error;
+pub use hook::{Decision, Hook};
+pub use message::{Assistant, Message, Reasoning, ToolCall, ToolResult};
+pub use model::{Embed, Model};
+pub use request::{Output, Request, Response, Usage};
+pub use store::{MemoryStore, Persist, Store};
+pub use thread::{State, Thread};
+#[cfg(feature = "schemars")]
+pub use tool::tool;
+pub use tool::{Context, FnTool, One, Tool, ToolSpec, Tools};
