@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "intellect"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "backon",
  "intellect-macros",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "intellect-macros"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "proc-macro2",
  "quote",
