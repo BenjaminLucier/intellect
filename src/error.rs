@@ -39,6 +39,10 @@ pub enum Error {
     #[error("the run did not finish in {0} steps")]
     StepLimit(usize),
 
+    /// A call took longer than this, and was given up on: see `Timeout`.
+    #[error("the call took longer than {0:?}")]
+    Timeout(std::time::Duration),
+
     /// A hook paused the run where a finished one was needed.
     #[error("the run was paused")]
     Paused,

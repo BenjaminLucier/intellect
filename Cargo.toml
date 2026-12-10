@@ -32,6 +32,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 completions = ["dep:reqwest"]
 # Derives a tool's parameters and a structured output's schema from a Rust type.
 schemars = ["dep:schemars"]
+# `Retry` and `Timeout`: wrappers for models and tools that wait, which takes a runtime's clock.
+tokio = ["dep:tokio"]
 
 [dependencies]
 # The HTTP client behind `Completions`. Default features are off to leave out HTTP/2, charset
@@ -47,10 +49,16 @@ schemars = { version = "1.2.3", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
+# The clock behind `Retry` and `Timeout`: sleeping between attempts and giving up on a call.
+tokio = { version = "1.54.1", features = ["time"], optional = true }
 
 [dev-dependencies]
+# Checks that backon's backoffs fit `Retry::backoff`, in a test and a doc example. Not a
+# dependency of the library.
+backon = { version = "1.7.0", default-features = false }
 # A runtime for the tests. The core of the library needs none.
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+# `test-util` lets the retry and timeout tests run on a clock that doesn't wait.
+tokio = { version = "1.54.1", features = ["macros", "rt", "test-util", "time"] }
 
 [[test]]
 name = "completions"
@@ -61,8 +69,16 @@ name = "live"
 required-features = ["completions", "schemars"]
 
 [[test]]
+name = "retry"
+required-features = ["tokio"]
+
+[[test]]
 name = "schemars"
 required-features = ["schemars"]
+
+[[test]]
+name = "timeout"
+required-features = ["tokio"]
 
 [lints.rust]
 unsafe_code = "deny"
