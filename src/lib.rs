@@ -8,7 +8,7 @@
 //! | [`Model`] | one request in, one reply out | `Completions` (the `completions` feature) |
 //! | [`Embed`] | texts in, vectors out | `Completions` |
 //! | [`Tool`], [`Tools`] | what the model can call | [`FnTool`], [`SubAgent`], `Mcp` (the `mcp` feature) |
-//! | [`Hook`] | watches and steers a run | [`Persist`] |
+//! | [`Hook`] | watches and steers a run | [`Persist`], [`DropOldest`], [`Summarize`] |
 //! | [`Store`] | where threads are kept | [`MemoryStore`] |
 //!
 //! An [`Agent`] runs the loop: call the model, run the tools it asks for, until it answers. A
@@ -44,6 +44,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod agent;
+mod compact;
 #[cfg(feature = "completions")]
 mod completions;
 mod error;
@@ -65,6 +66,7 @@ mod timeout;
 mod tool;
 
 pub use agent::{Agent, Outcome, SubAgent};
+pub use compact::{DropOldest, Summarize};
 #[cfg(feature = "completions")]
 #[cfg_attr(docsrs, doc(cfg(feature = "completions")))]
 pub use completions::Completions;

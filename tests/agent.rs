@@ -560,6 +560,90 @@ async fn an_agent_is_a_tool_for_another_agent() {
     );
 }
 
+#[tokio::test]
+async fn a_sub_agent_has_its_own_tools_and_sub_agents() {
+    let checker = Script::new([Assistant::text("Yes, 5 is right.")]);
+    let researcher = Script::new([
+        Assistant::calls([call("a", "add", json!({"a": 2, "b": 3}))]),
+        Assistant::calls([call("b", "checker", json!({"prompt": "Is 2 + 3 = 5?"}))]),
+        Assistant::text("It is 5, and that was checked."),
+    ]);
+    let lead = Script::new([
+        Assistant::calls([call("1", "researcher", json!({"prompt": "Add 2 and 3."}))]),
+        Assistant::text("5"),
+    ]);
+    let agent = Agent::new(&lead).tool(
+        Agent::new(&researcher)
+            .tool(add())
+            .tool(Agent::new(&checker).into_tool("checker", "Checks sums."))
+            .into_tool("researcher", "Works things out."),
+    );
+
+    let mut thread = Thread::new();
+    thread.user("What is 2 + 3?");
+    let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+    assert_eq!(answer, "5");
+    // The lead sees one tool and one result: the sub-agent's work stays in its own thread.
+    let names = |request: &Request| -> Vec<String> {
+        request.tools.iter().map(|tool| tool.name.clone()).collect()
+    };
+    assert_eq!(names(&lead.requests()[0]), ["researcher"]);
+    assert_eq!(names(&researcher.requests()[0]), ["add", "checker"]);
+    assert_eq!(
+        tool_results(&thread),
+        [&ToolResult::ok("1", "It is 5, and that was checked.")]
+    );
+    assert_eq!(researcher.requests()[2].messages.len(), 5);
+    assert_eq!(
+        checker.requests()[0].messages,
+        [Message::user("Is 2 + 3 = 5?")]
+    );
+}
+
+#[tokio::test]
+async fn a_sub_agent_that_fails_is_a_failed_tool_call_and_the_run_goes_on() {
+    let broken = Script::new([]);
+    let stuck = Script::new([Assistant::calls([call(
+        "a",
+        "add",
+        json!({"a": 1, "b": 1}),
+    )])]);
+    let lead = Script::new([
+        Assistant::calls([
+            call("1", "broken", json!({"prompt": "Go."})),
+            call("2", "stuck", json!({"prompt": "Go."})),
+            call("3", "stuck", json!({})),
+        ]),
+        Assistant::text("Neither helper could do it."),
+    ]);
+    let agent = Agent::new(&lead)
+        .tool(Agent::new(&broken).into_tool("broken", "Has no model."))
+        .tool(
+            Agent::new(&stuck)
+                .tool(add())
+                .max_steps(1)
+                .into_tool("stuck", "Never finishes."),
+        );
+
+    let mut thread = Thread::new();
+    thread.user("Ask the helpers.");
+    let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+    assert_eq!(answer, "Neither helper could do it.");
+    assert_eq!(
+        tool_results(&thread),
+        [
+            &ToolResult::error("1", "the model call failed: the script has no more replies"),
+            &ToolResult::error("2", "the run did not finish in 1 steps"),
+            &ToolResult::error(
+                "3",
+                "the JSON did not fit the type asked for: the arguments have no \"prompt\" string"
+            ),
+        ]
+    );
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 struct Invoice {
     number: String,

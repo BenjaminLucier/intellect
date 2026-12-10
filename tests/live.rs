@@ -10,7 +10,9 @@ use std::env;
 use std::future::{Future, ready};
 use std::sync::Mutex;
 
-use intellect::{Agent, Completions, Delta, Error, Hook, Message, Thread, tool};
+use intellect::{
+    Agent, Completions, Delta, DropOldest, Error, Hook, Message, Summarize, Thread, tool,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -178,6 +180,68 @@ async fn it_extracts_a_typed_answer() {
 
     assert_eq!(city.name, "Paris");
     assert_eq!(city.country, "France");
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_asks_a_sub_agent() {
+    let calls = Mutex::new(0);
+    let add = tool("add", "Adds two whole numbers.", async |Add { a, b }| {
+        *calls.lock().unwrap() += 1;
+        Ok::<_, Error>(a + b)
+    });
+    let calculator = agent()
+        .system("You do arithmetic. Always use the add tool; never add in your head.")
+        .tool(add)
+        .into_tool(
+            "calculator",
+            "Does arithmetic. Give it the sum to work out.",
+        );
+    let lead = agent()
+        .system("You can't do arithmetic yourself. Ask the calculator.")
+        .tool(calculator);
+
+    let mut thread = Thread::new();
+    thread.user("What is 1234 + 4321?");
+    let answer = lead.run(&mut thread).await.unwrap().done().unwrap();
+
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert!(answer.replace(',', "").contains("5555"), "{answer}");
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_remembers_through_a_summary_and_forgets_what_was_dropped() {
+    let talk = |thread: &mut Thread| {
+        thread.user("My dog is called Biscuit. Reply with: noted");
+        thread
+            .messages
+            .push(Message::Assistant(intellect::Assistant::text("noted")));
+        for filler in ["apples", "bridges", "clouds"] {
+            thread.user(format!("Give me one short sentence about {filler}."));
+            thread
+                .messages
+                .push(Message::Assistant(intellect::Assistant::text(format!(
+                    "Some {filler} are large."
+                ))));
+        }
+        thread.user("What is my dog called? If you don't know, reply with: unknown");
+    };
+
+    let mut thread = Thread::new();
+    talk(&mut thread);
+    let summarizing = agent().hook(Summarize::new(provider(), 6));
+    let answer = summarizing.run(&mut thread).await.unwrap().done().unwrap();
+    assert!(answer.contains("Biscuit"), "{answer}");
+    assert!(thread.messages.len() <= 5, "{:?}", thread.messages);
+    eprintln!("summary: {:?}", thread.messages[0]);
+
+    let mut thread = Thread::new();
+    talk(&mut thread);
+    let dropping = agent().hook(DropOldest::new(6));
+    let answer = dropping.run(&mut thread).await.unwrap().done().unwrap();
+    assert!(!answer.contains("Biscuit"), "{answer}");
+    assert!(thread.messages.len() <= 5, "{:?}", thread.messages);
 }
 
 /// Reasoning, where the provider gives it: set `INTELLECT_LIVE_REASONING` to the JSON to send as

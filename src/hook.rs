@@ -17,8 +17,9 @@ pub enum Decision {
 /// Something that watches a run and can steer it. Every method does nothing unless you write
 /// it.
 ///
-/// Hooks are how logging, permissions, budgets, saving ([`Persist`](crate::Persist)), trimming
-/// of long threads and retrieval are added. They run one at a time and hold the thread alone,
+/// Hooks are how logging, permissions, budgets, saving ([`Persist`](crate::Persist)), keeping a
+/// long thread within the model's window ([`DropOldest`](crate::DropOldest),
+/// [`Summarize`](crate::Summarize)) and retrieval are added. They run one at a time and hold the thread alone,
 /// so they can change its messages and its state freely. An error from any method stops the
 /// run.
 ///
