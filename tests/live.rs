@@ -1,0 +1,205 @@
+//! The `OpenAI`-compatible client against a real provider. Every test is ignored unless asked for,
+//! since each one costs money:
+//!
+//! ```sh
+//! INTELLECT_LIVE_URL=https://api.anthropic.com/v1/ INTELLECT_LIVE_MODEL=claude-haiku-5-5 \
+//!     INTELLECT_LIVE_KEY=... cargo nextest run --all-features --test live --run-ignored only
+//! ```
+
+use std::env;
+use std::future::{Future, ready};
+use std::sync::Mutex;
+
+use intellect::{Agent, Completions, Delta, Error, Hook, Message, Thread, tool};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// The provider named by the `INTELLECT_LIVE_*` variables.
+fn provider() -> Completions {
+    let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    Completions::new(
+        variable("INTELLECT_LIVE_URL"),
+        variable("INTELLECT_LIVE_MODEL"),
+    )
+    .api_key(variable("INTELLECT_LIVE_KEY"))
+}
+
+/// An agent on the provider that can't write much.
+fn agent() -> Agent<Completions> {
+    Agent::new(provider()).extra("max_tokens", 2000)
+}
+
+/// Keeps the text and reasoning it is shown, each as a list of pieces.
+#[derive(Default)]
+struct Shown {
+    text: Mutex<Vec<String>>,
+    reasoning: Mutex<Vec<String>>,
+}
+
+impl<S> Hook<S> for &Shown {
+    fn on_delta(&self, _: &Thread<S>, delta: &Delta) -> impl Future<Output = Result<(), Error>> {
+        match delta {
+            Delta::Text(text) => self.text.lock().unwrap().push(text.clone()),
+            Delta::Reasoning(text) => self.reasoning.lock().unwrap().push(text.clone()),
+            _ => {}
+        }
+        ready(Ok(()))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Add {
+    /// The first number.
+    a: i64,
+    /// The second number.
+    b: i64,
+}
+
+#[derive(Deserialize, JsonSchema, Debug)]
+struct City {
+    /// The city's name.
+    name: String,
+    /// The country it is in.
+    country: String,
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_answers() {
+    let mut thread = Thread::new();
+    thread.user("Reply with the single word: pong");
+    let answer = agent().run(&mut thread).await.unwrap().done().unwrap();
+
+    assert!(answer.to_lowercase().contains("pong"), "{answer}");
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_streams_the_same_text_it_returns() {
+    let shown = Shown::default();
+    let mut thread = Thread::new();
+    thread.user("Count from one to twenty in words, separated by commas.");
+    let answer = agent()
+        .hook(&shown)
+        .streaming()
+        .run(&mut thread)
+        .await
+        .unwrap()
+        .done()
+        .unwrap();
+
+    let pieces = shown.text.lock().unwrap();
+    assert!(pieces.len() > 1, "one piece: {pieces:?}");
+    assert_eq!(pieces.concat(), answer);
+    assert!(answer.contains("twenty"), "{answer}");
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_calls_a_tool() {
+    for streaming in [false, true] {
+        let calls = Mutex::new(0);
+        let add = tool("add", "Adds two whole numbers.", async |Add { a, b }| {
+            *calls.lock().unwrap() += 1;
+            Ok::<_, Error>(a + b)
+        });
+        let agent = agent().tool(add);
+        let agent = if streaming { agent.streaming() } else { agent };
+
+        let mut thread = Thread::new();
+        thread.user("Use the add tool to work out 1234 + 4321, then tell me the result.");
+        let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+        assert_eq!(*calls.lock().unwrap(), 1, "streaming: {streaming}");
+        assert!(answer.replace(',', "").contains("5555"), "{answer}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_calls_two_tools_in_one_reply() {
+    for streaming in [false, true] {
+        let calls = Mutex::new(Vec::new());
+        let add = tool("add", "Adds two whole numbers.", async |Add { a, b }| {
+            calls.lock().unwrap().push((a, b));
+            Ok::<_, Error>(a + b)
+        });
+        let agent = agent().tool(add);
+        let agent = if streaming { agent.streaming() } else { agent };
+
+        let mut thread = Thread::new();
+        thread.user(
+            "Work out 11 + 22 and 33 + 44 with the add tool. Call it twice in the same reply, \
+             then give me both results.",
+        );
+        let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+        let mut calls = calls.lock().unwrap().clone();
+        calls.sort_unstable();
+        assert_eq!(calls, [(11, 22), (33, 44)], "streaming: {streaming}");
+        assert!(answer.contains("33") && answer.contains("77"), "{answer}");
+        let Message::Assistant(first) = &thread.messages[1] else {
+            panic!("no reply");
+        };
+        eprintln!(
+            "streaming {streaming}: {} calls in the first reply",
+            first.tool_calls.len()
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_extracts_a_typed_answer() {
+    let mut thread = Thread::new();
+    thread.user("Which city is the Eiffel Tower in?");
+    let city: City = agent().extract(&mut thread).await.unwrap();
+
+    assert_eq!(city.name, "Paris");
+    assert_eq!(city.country, "France");
+}
+
+/// Reasoning, where the provider gives it: set `INTELLECT_LIVE_REASONING` to the JSON to send as
+/// the request's `reasoning` field.
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_keeps_reasoning_across_a_tool_call() {
+    let Ok(reasoning) = env::var("INTELLECT_LIVE_REASONING") else {
+        eprintln!("INTELLECT_LIVE_REASONING is not set; skipped");
+        return;
+    };
+    let reasoning: serde_json::Value = serde_json::from_str(&reasoning).unwrap();
+
+    for streaming in [false, true] {
+        let shown = Shown::default();
+        let add = tool("add", "Adds two whole numbers.", async |Add { a, b }| {
+            Ok::<_, Error>(a + b)
+        });
+        let agent = agent()
+            .extra("reasoning", reasoning.clone())
+            .tool(add)
+            .hook(&shown);
+        let agent = if streaming { agent.streaming() } else { agent };
+
+        let mut thread = Thread::new();
+        thread.user(
+            "Think about which two numbers below 100 are the largest primes, then add them with \
+             the add tool and tell me the sum.",
+        );
+        let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+        assert!(answer.contains("186"), "{answer}");
+        let Message::Assistant(first) = &thread.messages[1] else {
+            panic!("no reply");
+        };
+        let kept = first.reasoning.as_ref();
+        eprintln!(
+            "streaming {streaming}: reasoning text {} chars, data {}, {} reasoning deltas",
+            kept.map_or(0, |reasoning| reasoning.text.len()),
+            kept.and_then(|reasoning| reasoning.data.as_ref())
+                .map_or_else(|| "none".to_owned(), ToString::to_string),
+            shown.reasoning.lock().unwrap().len(),
+        );
+        assert!(kept.is_some(), "no reasoning kept; streaming: {streaming}");
+    }
+}

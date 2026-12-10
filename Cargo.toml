@@ -57,6 +57,10 @@ name = "completions"
 required-features = ["completions"]
 
 [[test]]
+name = "live"
+required-features = ["completions", "schemars"]
+
+[[test]]
 name = "schemars"
 required-features = ["schemars"]
 

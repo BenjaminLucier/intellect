@@ -220,6 +220,9 @@ impl<M: Model, T, H> Agent<M, T, H> {
 
     /// Runs the thread and reads the answer as an `O`, whose schema the model is told to fit.
     ///
+    /// The schema is the strict form providers want: every object lists all its properties as
+    /// required and allows no others, so an `Option` field comes back as `null`, not left out.
+    ///
     /// # Errors
     ///
     /// As [`Agent::extract_with`].
@@ -231,7 +234,7 @@ impl<M: Model, T, H> Agent<M, T, H> {
         H: Hook<S>,
         O: DeserializeOwned + schemars::JsonSchema,
     {
-        self.extract_with(thread, crate::tool::schema_of::<O>())
+        self.extract_with(thread, crate::tool::strict_schema_of::<O>())
             .await
     }
 

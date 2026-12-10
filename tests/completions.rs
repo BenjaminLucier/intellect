@@ -201,7 +201,7 @@ async fn a_request_is_sent_and_a_reply_read_in_the_chat_completions_format() {
             }],
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "answer", "schema": {"type": "object"}}
+                "json_schema": {"name": "answer", "strict": true, "schema": {"type": "object"}}
             }
         })
     );
@@ -328,6 +328,51 @@ async fn an_error_in_a_stream_is_a_model_error() {
     assert_eq!(deltas, [Delta::Text("Caf".into())]);
     let cause = std::error::Error::source(&error).unwrap().to_string();
     assert!(cause.contains("overloaded"), "{cause}");
+}
+
+#[tokio::test]
+async fn streamed_pieces_of_one_reasoning_detail_join_into_one() {
+    let lines = [
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"format":"f","text":"I'm pic","signature":null}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"format":"f","text":"king."}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"format":"f","signature":"sig"}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.encrypted","index":1,"data":"ab"},{"type":"reasoning.encrypted","index":1,"data":"cd"}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"other"}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"other"}]}}]}"#,
+    ];
+    let (address, _got) = serve_parts(200, "text/event-stream", events(&lines, 10));
+
+    let response = Completions::new(address, "m")
+        .stream(&Request::default(), &mut Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response.message.reasoning.unwrap().data.unwrap(),
+        json!([
+            {"type": "reasoning.text", "index": 0, "format": "f", "text": "I'm picking.",
+             "signature": "sig"},
+            {"type": "reasoning.encrypted", "index": 1, "data": "abcd"},
+            {"type": "other"},
+            {"type": "other"}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_error_in_a_successful_answer_is_a_model_error() {
+    let (address, _got) = serve(
+        200,
+        &json!({"error": {"message": "the provider timed out"}}),
+    );
+
+    let error = Completions::new(address, "m")
+        .complete(&Request::default())
+        .await
+        .unwrap_err();
+
+    let cause = std::error::Error::source(&error).unwrap().to_string();
+    assert!(cause.contains("the provider timed out"), "{cause}");
 }
 
 #[tokio::test]

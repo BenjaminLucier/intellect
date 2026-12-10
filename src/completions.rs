@@ -35,6 +35,14 @@ use crate::{
 /// `reasoning_details`, where a server sends them, become [`Reasoning::data`] and are sent back
 /// with the message on later calls. The text alone is never sent back.
 ///
+/// # Structured output
+///
+/// A request's [`Output`](crate::Output) is sent as a strict `json_schema` response format, so
+/// the server holds the reply to the schema. Strict schemas have rules of their own: every
+/// object needs `"additionalProperties": false` and all its properties listed as required.
+/// [`Agent::extract`](crate::Agent::extract) writes such a schema; one you pass to
+/// [`Agent::extract_with`](crate::Agent::extract_with) must follow them itself.
+///
 /// # Streaming
 ///
 /// [`Model::stream`] asks the server for server-sent events and for the usage at the end
@@ -98,7 +106,12 @@ impl Completions {
     async fn post<O: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<O, Error> {
         let reply = self.send(path, body).await?;
         let text = reply.text().await.map_err(Error::model)?;
-        serde_json::from_str(&text).map_err(Error::model)
+        let reply: Value = serde_json::from_str(&text).map_err(Error::model)?;
+        // Some servers answer 200 and put a failure in the body, after a long wait in particular.
+        if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
+            return Err(Error::model(format!("the server sent an error: {error}")));
+        }
+        serde_json::from_value(reply).map_err(Error::model)
     }
 
     /// The streaming form of the call: the reply comes as server-sent events, one line of JSON
@@ -173,7 +186,9 @@ impl Stream {
             sink.delta(Delta::Reasoning(reasoning)).await?;
         }
         if let Some(Value::Array(details)) = delta.reasoning_details {
-            self.details.extend(details);
+            for detail in details {
+                add_detail(&mut self.details, detail);
+            }
         }
         let text = delta.content.unwrap_or_default();
         if !text.is_empty() {
@@ -222,6 +237,38 @@ impl Stream {
                 output_tokens: self.usage.completion_tokens,
             },
         })
+    }
+}
+
+/// Adds a streamed piece of `reasoning_details` to those so far. A stream sends one detail in
+/// many pieces, each with the detail's `type` and `index`: the pieces' `text`, `summary` and
+/// `data` join up, and any other field keeps the first value it is given. The result is the
+/// detail as it would have come in a reply that wasn't streamed.
+fn add_detail(details: &mut Vec<Value>, piece: Value) {
+    let same = |detail: &Value| {
+        !piece["index"].is_null()
+            && detail["index"] == piece["index"]
+            && detail["type"] == piece["type"]
+    };
+    let Some(Value::Object(detail)) = details.iter_mut().find(|detail| same(detail)) else {
+        details.push(piece);
+        return;
+    };
+    let Value::Object(piece) = piece else {
+        return;
+    };
+    for (name, value) in piece {
+        match (detail.get_mut(&name), value) {
+            (Some(Value::String(so_far)), Value::String(more))
+                if matches!(name.as_str(), "text" | "summary" | "data") =>
+            {
+                so_far.push_str(&more);
+            }
+            (Some(Value::Null) | None, value) => {
+                detail.insert(name, value);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -321,7 +368,7 @@ fn chat_body(model: &str, request: &Request) -> Value {
             "response_format".into(),
             json!({
                 "type": "json_schema",
-                "json_schema": {"name": output.name, "schema": output.schema}
+                "json_schema": {"name": output.name, "strict": true, "schema": output.schema}
             }),
         );
     }
