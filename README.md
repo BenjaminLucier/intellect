@@ -44,6 +44,24 @@ let model = Retry::new(Timeout::new(model, Duration::from_secs(30))).attempts(5)
 let agent = Agent::new(model).tool(Timeout::new(search, Duration::from_secs(10)));
 ```
 
+With the `macros` feature, `#[tool]` makes a tool of a function: its name and doc comment
+describe the tool, and its parameters, with their own doc comments, are what the model fills in.
+
+```rust
+/// Adds two whole numbers.
+#[tool]
+async fn add(
+    /// The first number.
+    a: i64,
+    /// The second number.
+    b: i64,
+) -> i64 {
+    a + b
+}
+
+let agent = Agent::new(model).tool(add);
+```
+
 The `mcp` feature gives an agent the tools of a
 [Model Context Protocol](https://modelcontextprotocol.io) server, reached over HTTP or run as a
 command. The client underneath is [rmcp](https://docs.rs/rmcp), the official SDK, re-exported as

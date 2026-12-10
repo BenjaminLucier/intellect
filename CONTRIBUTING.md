@@ -12,7 +12,7 @@ Thanks for helping out! Bug reports, ideas and pull requests are welcome.
 
 ## Building
 
-You need Rust 1.88 or newer. `cargo test --all-features` builds and tests everything.
+You need Rust 1.88 or newer. `cargo test --workspace --all-features` builds and tests everything.
 
 With [just](https://just.systems/), `just check` runs the checks below, apart from the semver check.
 It needs [cargo-nextest](https://nexte.st/), [cargo-hack](https://github.com/taiki-e/cargo-hack),
@@ -24,12 +24,12 @@ CI runs the following, and all must pass:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo test --all-features --locked
-cargo hack clippy --feature-powerset --locked -- -D warnings
-cargo +1.88 check --all-features --locked
-RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-features --locked
-cargo semver-checks check-release
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+cargo hack clippy --workspace --feature-powerset --locked -- -D warnings
+cargo +1.88 check --workspace --all-features --locked
+RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --workspace --no-deps --all-features --locked
+cargo semver-checks check-release --package intellect
 cargo publish --dry-run --locked
 cargo deny --locked check
 ```

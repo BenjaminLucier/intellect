@@ -31,6 +31,8 @@
 //!
 //! - `completions`, off by default: `Completions`, a [`Model`] and [`Embed`] for any server that
 //!   speaks the `OpenAI` chat completions format. Adds reqwest, which runs on Tokio.
+//! - `macros`, off by default: the `#[tool]` attribute, which makes a tool of a function. Turns
+//!   on `schemars`.
 //! - `mcp`, off by default: `Mcp`, which gives an agent the tools of a Model Context Protocol
 //!   server, reached over HTTP or run as a command. Adds rmcp, the official SDK, which runs on
 //!   Tokio.
@@ -47,6 +49,8 @@ mod completions;
 mod error;
 mod hook;
 mod join;
+#[cfg(feature = "macros")]
+mod macros;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod message;
@@ -66,6 +70,12 @@ pub use agent::{Agent, Outcome, SubAgent};
 pub use completions::Completions;
 pub use error::Error;
 pub use hook::{Decision, Hook};
+#[cfg(feature = "macros")]
+#[doc(hidden)]
+pub use macros::__private;
+#[cfg(feature = "macros")]
+#[cfg_attr(docsrs, doc(cfg(feature = "macros")))]
+pub use macros::tool;
 #[cfg(feature = "mcp")]
 #[cfg_attr(docsrs, doc(cfg(feature = "mcp")))]
 pub use mcp::{Mcp, McpTools};

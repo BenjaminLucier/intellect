@@ -8,3 +8,18 @@ semver_check = true
 release_commits = "^(feat|fix|perf)[(!:]"
 # How long to wait for the published crate to appear in the crates.io index.
 publish_timeout = "10m"
+
+# The crates share one version, one changelog and one tag.
+[[package]]
+name = "intellect"
+changelog_include = ["intellect-macros"]
+git_release_name = "v{{ version }}"
+git_tag_name = "v{{ version }}"
+
+[[package]]
+name = "intellect-macros"
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
+# cargo-semver-checks doesn't read a proc-macro crate.
+semver_check = false

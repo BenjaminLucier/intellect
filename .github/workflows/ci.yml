@@ -95,7 +95,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # What depending on the crate builds; dev-dependencies may need a newer Rust.
-      - run: cargo check --all-features --locked
+      - run: cargo check --workspace --all-features --locked
 
   docs:
     name: Docs
@@ -113,7 +113,7 @@ jobs:
         with:
           toolchain: nightly
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo doc --no-deps --all-features --locked
+      - run: cargo doc --workspace --no-deps --all-features --locked
 
   semver:
     name: Semver checks
@@ -130,8 +130,9 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-semver-checks
-      # Against the latest release on crates.io.
-      - run: cargo semver-checks check-release
+      # Against the latest release on crates.io. `intellect-macros` has no API but its
+      # attribute, which this tool doesn't read.
+      - run: cargo semver-checks check-release --package intellect
 
   package:
     name: Publish dry run
@@ -146,7 +147,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo publish --dry-run --locked
+      # Both crates at once: `intellect` needs the `intellect-macros` of this commit.
+      - run: cargo publish --workspace --dry-run --locked
 
   deny:
     name: Dependencies
@@ -194,7 +196,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-hack
-      - run: cargo hack clippy --feature-powerset --locked -- -D warnings
+      - run: cargo hack clippy --workspace --feature-powerset --locked -- -D warnings
 
   # The one check the ruleset requires, so jobs can change freely.
   ci:

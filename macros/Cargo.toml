@@ -1,0 +1,22 @@
+[package]
+name = "intellect-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The #[tool] attribute of the intellect crate."
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["llm", "agent", "ai", "tools"]
+categories = ["development-tools::procedural-macro-helpers"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true
