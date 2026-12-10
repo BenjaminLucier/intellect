@@ -75,6 +75,27 @@ async fn it_answers() {
 
 #[tokio::test]
 #[ignore = "calls a real provider"]
+async fn it_reports_a_model_that_does_not_exist_as_a_failure_status() {
+    let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let model = Completions::new(variable("INTELLECT_LIVE_URL"), "no-such-model-0")
+        .api_key(variable("INTELLECT_LIVE_KEY"));
+    let mut thread = Thread::new();
+    thread.user("Reply with the single word: pong");
+
+    let error = Agent::new(model).run(&mut thread).await.unwrap_err();
+
+    let Error::Status {
+        status, message, ..
+    } = &error
+    else {
+        panic!("not a status error: {error:?}");
+    };
+    assert!((400..500).contains(status), "{status}: {message}");
+    eprintln!("{error}");
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
 async fn it_streams_the_same_text_it_returns() {
     let shown = Shown::default();
     let mut thread = Thread::new();

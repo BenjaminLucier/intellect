@@ -390,20 +390,47 @@ async fn a_stream_with_no_events_is_a_model_error() {
 }
 
 #[tokio::test]
-async fn an_error_status_is_a_model_error_with_the_servers_words() {
-    let (address, _got) = serve(429, &json!({"error": {"message": "slow down"}}));
-
+async fn a_failure_status_is_an_error_with_the_status_and_the_servers_words() {
+    let reply = json!({"error": {"message": "slow down"}});
+    let (address, _got) = serve(429, &reply);
     let error = Completions::new(address, "m")
         .complete(&Request::default())
         .await
         .unwrap_err();
 
-    assert!(matches!(error, Error::Model(_)));
-    let cause = std::error::Error::source(&error).unwrap().to_string();
-    assert!(
-        cause.contains("429") && cause.contains("slow down"),
-        "{cause}"
-    );
+    let Error::Status {
+        status,
+        message,
+        retry_after,
+    } = &error
+    else {
+        panic!("not a status error: {error:?}");
+    };
+    assert_eq!(*status, 429);
+    assert_eq!(*message, reply.to_string());
+    assert_eq!(*retry_after, None);
+    assert!(error.to_string().starts_with("the server answered 429: "));
+
+    // A second header rides along with the content type. A stream and an embedding fail the
+    // same way.
+    let headers = "application/json\r\nretry-after: 7";
+    let (address, _got) = serve_parts(503, headers, vec![b"busy".to_vec()]);
+    let error = Completions::new(address, "m")
+        .stream(&Request::default(), &mut Vec::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Status { status: 503, retry_after: Some(wait), .. } if wait.as_secs() == 7
+    ));
+
+    let (address, _got) = serve_parts(400, "text/plain", vec![b"no such model".to_vec()]);
+    let error = Completions::new(address, "m")
+        .embedding_model("e")
+        .embed(&["a"])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Status { status: 400, .. }));
 }
 
 #[tokio::test]
