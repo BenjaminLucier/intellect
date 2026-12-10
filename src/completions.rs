@@ -35,6 +35,11 @@ use crate::{
 /// `reasoning_details`, where a server sends them, become [`Reasoning::data`] and are sent back
 /// with the message on later calls. The text alone is never sent back.
 ///
+/// # Errors
+///
+/// A failure status from the server is an [`Error::Status`], with the `retry-after` header's
+/// seconds where the server sent them. Anything else that goes wrong is an [`Error::Model`].
+///
 /// # Structured output
 ///
 /// A request's [`Output`](crate::Output) is sent as a strict `json_schema` response format, so
@@ -95,10 +100,18 @@ impl Completions {
         let reply = call.send().await.map_err(Error::model)?;
         let status = reply.status();
         if !status.is_success() {
-            let text = reply.text().await.map_err(Error::model)?;
-            return Err(Error::model(format!(
-                "the server answered {status}: {text}"
-            )));
+            // Only the number of seconds is read; a date is rare from these servers.
+            let retry_after = reply
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse().ok())
+                .map(std::time::Duration::from_secs);
+            return Err(Error::Status {
+                status: status.as_u16(),
+                message: reply.text().await.map_err(Error::model)?,
+                retry_after,
+            });
         }
         Ok(reply)
     }

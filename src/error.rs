@@ -14,9 +14,22 @@ type Cause = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The model gave no reply. The cause is the error's [`source`](std::error::Error::source).
+    /// The model gave no reply, for a reason other than a failure status: the connection
+    /// failed, or the reply couldn't be read. The cause is the error's [`source`](std::error::Error::source).
     #[error("the model call failed")]
     Model(#[source] Cause),
+
+    /// The model's server answered with a failure status. A [`Model`](crate::Model) of your own
+    /// can return this too, which lets a `Retry` tell a busy server from a bad request.
+    #[error("the server answered {status}: {message}")]
+    Status {
+        /// The HTTP status code.
+        status: u16,
+        /// What the server said, as it said it.
+        message: String,
+        /// How long the server asked callers to wait before trying again, where it did.
+        retry_after: Option<std::time::Duration>,
+    },
 
     /// A tool failed. Inside a run the agent tells the model about it instead of stopping, so a
     /// caller of [`Agent::run`](crate::Agent::run) doesn't see this.

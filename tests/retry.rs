@@ -119,6 +119,70 @@ async fn the_wait_starts_at_the_delay_and_stops_growing_at_the_longest() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_busy_server_is_tried_again_and_a_bad_request_is_not() {
+    fn status(status: u16) -> Error {
+        Error::Status {
+            status,
+            message: String::new(),
+            retry_after: None,
+        }
+    }
+    let tried_again = async |error: fn() -> Error| {
+        let model = Flaky {
+            error,
+            ..Flaky::new(1)
+        };
+        let result = Retry::new(&model).complete(&Request::default()).await;
+        assert_eq!(result.is_ok(), model.calls() == 2);
+        result.is_ok()
+    };
+
+    assert!(tried_again(|| status(408)).await);
+    assert!(tried_again(|| status(429)).await);
+    assert!(tried_again(|| status(500)).await);
+    assert!(tried_again(|| status(503)).await);
+    assert!(!tried_again(|| status(400)).await);
+    assert!(!tried_again(|| status(401)).await);
+    assert!(!tried_again(|| status(404)).await);
+    assert!(!tried_again(|| status(422)).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_is_at_least_as_long_as_the_server_asked_for() {
+    fn busy(seconds: u64) -> Error {
+        Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after: Some(Duration::from_secs(seconds)),
+        }
+    }
+
+    // Longer than the one second the backoff would wait.
+    let model = Flaky {
+        error: || busy(7),
+        ..Flaky::new(1)
+    };
+    let start = Instant::now();
+    Retry::new(&model)
+        .complete(&Request::default())
+        .await
+        .unwrap();
+    assert_eq!(start.elapsed(), Duration::from_secs(7));
+
+    // Shorter than it: the backoff's own wait stands.
+    let model = Flaky {
+        error: || busy(0),
+        ..Flaky::new(1)
+    };
+    let start = Instant::now();
+    Retry::new(&model)
+        .complete(&Request::default())
+        .await
+        .unwrap();
+    assert_eq!(start.elapsed(), Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn jitter_shortens_each_wait_by_up_to_half() {
     let mut waited = Vec::new();
     for _ in 0..20 {

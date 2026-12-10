@@ -14,8 +14,10 @@ use crate::{
 /// is retried as a whole the same way.
 ///
 /// By default a call is made three times at most, with one second before the second attempt and
-/// twice as long before each one after ([`Doubling`]), and [`Error::Model`], [`Error::Tool`] and
-/// [`Error::Timeout`] are tried again. It needs a Tokio runtime to wait on.
+/// twice as long before each one after ([`Doubling`]). [`Error::Model`], [`Error::Tool`] and
+/// [`Error::Timeout`] are tried again, and so is an [`Error::Status`] of 408, 429 or 500 and
+/// above; where the server said how long to wait, the wait is at least that long. It needs a
+/// Tokio runtime to wait on.
 ///
 /// Where many callers may fail at the same moment, as when a provider is overloaded, add
 /// [`Retry::jitter`] so that they don't all come back at the same moment too.
@@ -144,7 +146,13 @@ fn jittered(wait: Duration) -> Duration {
 
 /// Whether `error` is one that may not happen the next time.
 fn passing(error: &Error) -> bool {
-    matches!(error, Error::Model(_) | Error::Tool(_) | Error::Timeout(_))
+    match error {
+        Error::Model(_) | Error::Tool(_) | Error::Timeout(_) => true,
+        // Too slow, too many requests, or the server's own fault. Any other status is the
+        // request's fault and would fail the same way again.
+        Error::Status { status, .. } => matches!(status, 408 | 429 | 500..=599),
+        _ => false,
+    }
 }
 
 impl<T> Retry<T> {
@@ -220,6 +228,14 @@ impl<T, B, W: Fn(&Error) -> bool> Retry<T, B, W> {
         }
         let Some(wait) = waits.next() else {
             return false;
+        };
+        // A server that says how long to wait is not asked again sooner.
+        let wait = match error {
+            Error::Status {
+                retry_after: Some(after),
+                ..
+            } => wait.max(*after),
+            _ => wait,
         };
         tokio::time::sleep(wait).await;
         true
