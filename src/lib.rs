@@ -21,7 +21,8 @@
 //! - **Combine.** [`Agent::tool`], [`Agent::tools`] and [`Agent::hook`] add to what an agent has.
 //!   An agent is itself a tool ([`Agent::into_tool`]).
 //! - **Steer.** A [`Hook`] sees every step, and can change it, refuse it or pause the run for a
-//!   person.
+//!   person. It also gets each reply as it is written, from an agent that streams
+//!   ([`Agent::streaming`]).
 //!
 //! Text only: there are no image, audio or video types. The core needs no async runtime; tool
 //! calls that a model makes together run at the same time on the task that awaits the run.
@@ -55,7 +56,7 @@ pub use completions::Completions;
 pub use error::Error;
 pub use hook::{Decision, Hook};
 pub use message::{Assistant, Message, Reasoning, ToolCall, ToolResult};
-pub use model::{Embed, Model};
+pub use model::{Delta, DeltaSink, Embed, Model};
 pub use request::{Output, Request, Response, Usage};
 pub use store::{MemoryStore, Persist, Store};
 pub use thread::{State, Thread};

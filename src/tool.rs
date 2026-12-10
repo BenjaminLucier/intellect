@@ -327,3 +327,32 @@ pub(crate) fn schema_of<T: schemars::JsonSchema>() -> Value {
     }
     schema
 }
+
+/// The JSON Schema of `T` in the strict form providers want for structured output: every
+/// object lists all its properties as required and allows no others. An optional field stays
+/// optional by being nullable, which is how schemars writes an `Option`.
+#[cfg(feature = "schemars")]
+pub(crate) fn strict_schema_of<T: schemars::JsonSchema>() -> Value {
+    let mut schema = schema_of::<T>();
+    close(&mut schema);
+    schema
+}
+
+/// Makes every object under `schema` strict.
+#[cfg(feature = "schemars")]
+fn close(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            if let Some(Value::Object(properties)) = fields.get("properties") {
+                let names: Vec<Value> = properties.keys().cloned().map(Value::from).collect();
+                fields.insert("required".into(), names.into());
+                fields
+                    .entry("additionalProperties")
+                    .or_insert(Value::Bool(false));
+            }
+            fields.values_mut().for_each(close);
+        }
+        Value::Array(items) => items.iter_mut().for_each(close),
+        _ => {}
+    }
+}

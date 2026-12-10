@@ -1,4 +1,4 @@
-use crate::{Error, Message, Outcome, Request, Response, Thread, ToolCall, ToolResult};
+use crate::{Delta, Error, Message, Outcome, Request, Response, Thread, ToolCall, ToolResult};
 
 /// What a hook decides about a tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +74,20 @@ pub trait Hook<S = ()> {
         request: &mut Request,
     ) -> Result<(), Error> {
         let _ = (thread, request);
+        Ok(())
+    }
+
+    /// A piece of the model's reply arrived: text to show as it is written.
+    ///
+    /// The pieces come one by one from an agent built with
+    /// [`Agent::streaming`](crate::Agent::streaming), when its model can stream. Otherwise each
+    /// reply comes in one piece, so a hook that prints deltas works either way.
+    ///
+    /// # Errors
+    ///
+    /// Any error stops the run.
+    async fn on_delta(&self, thread: &Thread<S>, delta: &Delta) -> Result<(), Error> {
+        let _ = (thread, delta);
         Ok(())
     }
 
@@ -162,6 +176,11 @@ impl<S, A: Hook<S>, B: Hook<S>> Hook<S> for (A, B) {
     ) -> Result<(), Error> {
         self.0.before_model(thread, request).await?;
         self.1.before_model(thread, request).await
+    }
+
+    async fn on_delta(&self, thread: &Thread<S>, delta: &Delta) -> Result<(), Error> {
+        self.0.on_delta(thread, delta).await?;
+        self.1.on_delta(thread, delta).await
     }
 
     async fn after_model(
