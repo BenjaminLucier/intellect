@@ -9,9 +9,12 @@
 use std::env;
 use std::future::{Future, ready};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use intellect::{
-    Agent, Completions, Delta, DropOldest, Error, Hook, Message, Summarize, Thread, tool,
+    Agent, Completions, Delta, DropOldest, Error, Hook, Message, Model, Request, Response, Retry,
+    Summarize, Thread, Timeout, tool,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -242,6 +245,115 @@ async fn it_remembers_through_a_summary_and_forgets_what_was_dropped() {
     let answer = dropping.run(&mut thread).await.unwrap().done().unwrap();
     assert!(!answer.contains("Biscuit"), "{answer}");
     assert!(thread.messages.len() <= 5, "{:?}", thread.messages);
+}
+
+/// Counts the calls made to the model inside, and gives the first of them no time at all.
+struct ImpatientOnce {
+    hurried: Timeout<Completions>,
+    patient: Timeout<Completions>,
+    calls: AtomicU32,
+}
+
+impl ImpatientOnce {
+    fn new() -> Self {
+        Self {
+            hurried: Timeout::new(provider(), Duration::from_millis(1)),
+            patient: Timeout::new(provider(), Duration::from_secs(60)),
+            calls: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Model for ImpatientOnce {
+    async fn complete(&self, request: &Request) -> Result<Response, Error> {
+        if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.hurried.complete(request).await
+        } else {
+            self.patient.complete(request).await
+        }
+    }
+}
+
+/// Counts the calls made to the model inside.
+struct Counted<M>(M, AtomicU32);
+
+impl<M: Model> Model for Counted<M> {
+    async fn complete(&self, request: &Request) -> Result<Response, Error> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.complete(request).await
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_gives_up_on_a_call_that_takes_too_long() {
+    for streaming in [false, true] {
+        let agent = Agent::new(Timeout::new(provider(), Duration::from_millis(1)));
+        let agent = if streaming { agent.streaming() } else { agent };
+        let mut thread = Thread::new();
+        thread.user("Reply with the single word: pong");
+
+        let error = agent.run(&mut thread).await.unwrap_err();
+
+        assert!(
+            matches!(error, Error::Timeout(limit) if limit == Duration::from_millis(1)),
+            "streaming {streaming}: {error:?}"
+        );
+        assert_eq!(thread.messages.len(), 1, "nothing was added");
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_answers_within_a_limit_streamed_or_not() {
+    for streaming in [false, true] {
+        let agent =
+            Agent::new(Timeout::new(provider(), Duration::from_secs(60))).extra("max_tokens", 2000);
+        let agent = if streaming { agent.streaming() } else { agent };
+        let mut thread = Thread::new();
+        thread.user("Reply with the single word: pong");
+
+        let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+        assert!(answer.to_lowercase().contains("pong"), "{answer}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_tries_again_after_a_call_that_ran_out_of_time() {
+    let model = ImpatientOnce::new();
+    let agent =
+        Agent::new(Retry::new(&model).delay(Duration::from_millis(100))).extra("max_tokens", 2000);
+    let mut thread = Thread::new();
+    thread.user("Reply with the single word: pong");
+
+    let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+    assert!(answer.to_lowercase().contains("pong"), "{answer}");
+    assert_eq!(model.calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+#[ignore = "calls a real provider"]
+async fn it_does_not_try_a_bad_request_again() {
+    let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let model = Counted(
+        Completions::new(variable("INTELLECT_LIVE_URL"), "no-such-model-0")
+            .api_key(variable("INTELLECT_LIVE_KEY")),
+        AtomicU32::new(0),
+    );
+    let agent = Agent::new(Retry::new(&model).delay(Duration::from_millis(100)));
+    let mut thread = Thread::new();
+    thread.user("Reply with the single word: pong");
+
+    let error = agent.run(&mut thread).await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Status { status, .. } if (400..500).contains(&status)),
+        "{error:?}"
+    );
+    assert_eq!(model.1.load(Ordering::Relaxed), 1);
 }
 
 /// Reasoning, where the provider gives it: set `INTELLECT_LIVE_REASONING` to the JSON to send as

@@ -114,13 +114,17 @@ rmcp = { workspace = true, features = ["server"] }
 # gives the MCP tests a pipe between a client and a server.
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util", "time"] }
 
+[[example]]
+name = "extract"
+required-features = ["completions", "schemars"]
+
 [[test]]
 name = "completions"
 required-features = ["completions"]
 
 [[test]]
 name = "live"
-required-features = ["completions", "schemars"]
+required-features = ["completions", "schemars", "tokio"]
 
 [[test]]
 name = "macros"

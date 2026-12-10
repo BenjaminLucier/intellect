@@ -26,13 +26,28 @@ let answer = agent.run(&mut thread).await?.done()?;
 | `Model` | one request in, one reply out | `Completions` (the `completions` feature) |
 | `Embed` | texts in, vectors out | `Completions` |
 | `Tool`, `Tools` | what the model can call | `FnTool`, `SubAgent`, `Mcp` (the `mcp` feature) |
-| `Hook` | watches and steers a run | `Persist` |
+| `Hook` | watches and steers a run | `Persist`, `DropOldest`, `Summarize` |
 | `Store` | where threads are kept | `MemoryStore` |
 
 Everything else is built from these: wrap a `Model` or `Tools` for caching and fallbacks, add
 tools and hooks to an agent, and use a hook to change, refuse or pause any step. An agent built
 with `.streaming()` gives its hooks each reply as it is written (`Hook::on_delta`). The core needs
 no async runtime and depends only on serde, `serde_json` and thiserror.
+
+For a typed answer in place of text, `Agent::extract` tells the model the shape of a type and
+reads its reply into one. [`examples/extract.rs`](examples/extract.rs) is a whole data extractor:
+
+```rust
+#[derive(Deserialize, JsonSchema)]
+struct Invoice {
+    /// The invoice's number, as printed.
+    number: String,
+    /// The amount to pay, tax included.
+    total: f64,
+}
+
+let invoice: Invoice = agent.extract(&mut thread).await?;
+```
 
 Two wrappers ship behind the `tokio` feature. `Retry` tries a failed call again and `Timeout`
 gives up on a slow one; each wraps a model, an embedder, one tool or a set of tools, so every
