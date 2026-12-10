@@ -1,6 +1,6 @@
 [package]
 name = "intellect"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 # What rmcp, behind the `mcp` feature, needs. The MSRV job checks it; raised only in its own
 # commit.
