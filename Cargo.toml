@@ -1,14 +1,67 @@
-[package]
-name = "intellect"
+[workspace]
+members = ["macros"]
+resolver = "3"
+
+[workspace.package]
+# One version for both crates: `intellect` asks for exactly the `intellect-macros` it was
+# written with.
 version = "0.0.4"
 edition = "2024"
 # What rmcp, behind the `mcp` feature, needs. The MSRV job checks it; raised only in its own
 # commit.
 rust-version = "1.88"
-description = "A minimal, pluggable skeleton for building agentic applications in Rust."
-readme = "README.md"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/BenjaminLucier/intellect"
+
+[workspace.dependencies]
+# The HTTP client behind `Completions`. `Mcp` names its error type, to find the status in a
+# failure of rmcp's HTTP transport, which is built on the same client. Default features are off
+# to leave out HTTP/2, charset decoding and system proxies.
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "json",
+    "rustls",
+] }
+# The `#[tool]` attribute, behind the `macros` feature. The version is exact because the code
+# the attribute writes calls hidden functions of this crate.
+intellect-macros = { version = "=0.0.4", path = "macros" }
+# The MCP client behind `Mcp`, and part of the public API: `McpTools` holds its running client.
+# Default features are off to leave out the server half and chrono.
+rmcp = { version = "3.13.0", default-features = false, features = [
+    "client",
+    "reqwest",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
+] }
+# JSON Schemas from Rust types.
+schemars = "1.2.3"
+# Messages and threads are saved and sent as data; tool arguments and schemas are JSON, so
+# `serde_json::Value` is part of the public API.
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+# The clock behind `Retry` and `Timeout`: sleeping between attempts and giving up on a call.
+# With the `mcp` feature, also the `Command` that runs a server.
+tokio = { version = "1.54.1", features = ["time"] }
+
+# Checks that backon's backoffs fit `Retry::backoff`, in a test and a doc example. Not a
+# dependency of the library.
+backon = { version = "1.7.0", default-features = false }
+
+# What `intellect-macros` reads a function with and writes code with. `full` is the part of
+# syn that knows functions.
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "3.0.10", features = ["full"] }
+
+[package]
+name = "intellect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A minimal, pluggable skeleton for building agentic applications in Rust."
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
 keywords = ["llm", "agent", "ai", "tools", "openai"]
 categories = ["api-bindings", "asynchronous"]
 # The package is the library, its tests, the README, the changelog and the licences.
@@ -31,6 +84,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 # `Completions`: a client for any server that speaks the OpenAI chat completions and
 # embeddings formats. Adds reqwest, which needs a Tokio runtime to run on.
 completions = ["dep:reqwest"]
+# `#[tool]`: makes a tool of a function, with the function's parameters as the tool's. Needs
+# `schemars` for their schema.
+macros = ["dep:intellect-macros", "schemars"]
 # `Mcp`: the tools of a Model Context Protocol server, over HTTP or from a command. Adds rmcp,
 # the official SDK, which runs on Tokio.
 mcp = ["dep:reqwest", "dep:rmcp", "dep:tokio", "tokio/process"]
@@ -40,42 +96,23 @@ schemars = ["dep:schemars"]
 tokio = ["dep:tokio"]
 
 [dependencies]
-# The HTTP client behind `Completions`. `Mcp` names its error type, to find the status in a
-# failure of rmcp's HTTP transport, which is built on the same client. Default features are off
-# to leave out HTTP/2, charset decoding and system proxies.
-reqwest = { version = "0.13.5", default-features = false, features = [
-    "json",
-    "rustls",
-], optional = true }
-# The MCP client behind `Mcp`, and part of the public API: `McpTools` holds its running client.
-# Default features are off to leave out the server half and chrono.
-rmcp = { version = "3.13.0", default-features = false, features = [
-    "client",
-    "reqwest",
-    "transport-child-process",
-    "transport-streamable-http-client-reqwest",
-], optional = true }
-# JSON Schemas from Rust types.
-schemars = { version = "1.2.3", optional = true }
-# Messages and threads are saved and sent as data; tool arguments and schemas are JSON, so
-# `serde_json::Value` is part of the public API.
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.157"
-thiserror = "2.0.21"
-# The clock behind `Retry` and `Timeout`: sleeping between attempts and giving up on a call.
-# With the `mcp` feature, also the `Command` that runs a server.
-tokio = { version = "1.54.1", features = ["time"], optional = true }
+intellect-macros = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rmcp = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
-# Checks that backon's backoffs fit `Retry::backoff`, in a test and a doc example. Not a
-# dependency of the library.
-backon = { version = "1.7.0", default-features = false }
+backon.workspace = true
 # The server half of rmcp, for an MCP server the tests of `Mcp` talk to in their own process.
-rmcp = { version = "3.13.0", default-features = false, features = ["server"] }
+rmcp = { workspace = true, features = ["server"] }
 # A runtime for the tests. The core of the library needs none.
 # `test-util` lets the retry and timeout tests run on a clock that doesn't wait, and `io-util`
 # gives the MCP tests a pipe between a client and a server.
-tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "test-util", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util", "time"] }
 
 [[test]]
 name = "completions"
@@ -84,6 +121,10 @@ required-features = ["completions"]
 [[test]]
 name = "live"
 required-features = ["completions", "schemars"]
+
+[[test]]
+name = "macros"
+required-features = ["macros"]
 
 [[test]]
 name = "mcp"
@@ -101,12 +142,15 @@ required-features = ["schemars"]
 name = "timeout"
 required-features = ["tokio"]
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 allow_attributes_without_reason = "warn"
 # Flags nearly every getter and constructor; `#[must_use]` goes where dropping the value

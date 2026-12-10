@@ -5,10 +5,10 @@ default:
 # Everything CI checks, except semver-checks, which compares with the release on crates.io.
 check: lint test
     cargo fmt --all --check
-    cargo hack clippy --feature-powerset --locked -- -D warnings
-    cargo +1.88 check --all-features --locked
-    RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-features --locked
-    cargo publish --dry-run --locked --allow-dirty
+    cargo hack clippy --workspace --feature-powerset --locked -- -D warnings
+    cargo +1.88 check --workspace --all-features --locked
+    RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --workspace --no-deps --all-features --locked
+    cargo publish --workspace --dry-run --locked --allow-dirty
     cargo deny --locked check
     zizmor .github/workflows
 
@@ -18,9 +18,9 @@ fmt:
 
 # Lint and type-check.
 lint:
-    cargo clippy --all-targets --all-features --locked -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 # Run every test, doc tests included.
 test:
-    cargo nextest run --all-features --locked
-    cargo test --doc --all-features --locked
+    cargo nextest run --workspace --all-features --locked
+    cargo test --doc --workspace --all-features --locked

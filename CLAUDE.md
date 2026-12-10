@@ -22,4 +22,8 @@ Sibling crates with the same shape: `~/Code/evaluate`, `~/Code/recommend`, `~/Co
 - No async runtime in the core; anything that needs a dependency sits behind a feature.
 - Text only: no image, audio or video types.
 
+The repo is a workspace of two crates with one version: `intellect` at the root and
+`intellect-macros` in `macros/`, the `#[tool]` attribute behind the `macros` feature. The code
+the attribute writes calls `intellect::__private`, so the two change together.
+
 `just check` is the full gate.

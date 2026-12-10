@@ -280,10 +280,15 @@ where
     async fn call(&self, _: &Context<'_, S>, arguments: Value) -> Result<String, Error> {
         let arguments = serde_json::from_value(arguments).map_err(Error::json)?;
         let output = (self.run)(arguments).await.map_err(Error::tool)?;
-        match serde_json::to_value(output).map_err(Error::json)? {
-            Value::String(text) => Ok(text),
-            other => Ok(other.to_string()),
-        }
+        written(output)
+    }
+}
+
+/// What the model reads of a tool's output: a string as it is, anything else as JSON.
+pub(crate) fn written(output: impl Serialize) -> Result<String, Error> {
+    match serde_json::to_value(output).map_err(Error::json)? {
+        Value::String(text) => Ok(text),
+        other => Ok(other.to_string()),
     }
 }
 
