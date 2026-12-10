@@ -8,6 +8,13 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.3](https://github.com/BenjaminLucier/intellect/compare/v0.0.2...v0.0.3) - 2026-12-10
+
+### Added
+
+- report a failure status as its own error ([#6](https://github.com/BenjaminLucier/intellect/pull/6))
+- add Retry and Timeout wrappers ([#4](https://github.com/BenjaminLucier/intellect/pull/4))
+
 ## [0.0.2](https://github.com/BenjaminLucier/intellect/compare/v0.0.1...v0.0.2) - 2026-12-10
 
 ### Added
