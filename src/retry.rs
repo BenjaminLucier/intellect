@@ -17,6 +17,9 @@ use crate::{
 /// twice as long before each one after ([`Doubling`]), and [`Error::Model`], [`Error::Tool`] and
 /// [`Error::Timeout`] are tried again. It needs a Tokio runtime to wait on.
 ///
+/// Where many callers may fail at the same moment, as when a provider is overloaded, add
+/// [`Retry::jitter`] so that they don't all come back at the same moment too.
+///
 /// ```
 /// use std::time::Duration;
 ///
@@ -27,6 +30,7 @@ use crate::{
 ///     let model = Retry::new(Timeout::new(model, Duration::from_secs(30)))
 ///         .attempts(5)
 ///         .delay(Duration::from_millis(200))
+///         .jitter()
 ///         .when(|error| !matches!(error, Error::Timeout(_)));
 ///     Agent::new(model)
 /// }
@@ -49,8 +53,9 @@ use crate::{
 /// }
 /// ```
 ///
-/// The backoffs of the [backon](https://docs.rs/backon) crate are such iterators, which gives
-/// jitter, Fibonacci waits and a limit on the total wait without this crate depending on it:
+/// The backoffs of the [backon](https://docs.rs/backon) crate are such iterators, for when you
+/// want Fibonacci waits, a limit on the total wait or another kind of jitter. This crate
+/// doesn't depend on it:
 ///
 /// ```
 /// use backon::{BackoffBuilder, ExponentialBuilder};
@@ -93,13 +98,14 @@ impl<F: Fn() -> I, I: Iterator<Item = Duration>> Backoff for F {
 }
 
 /// The [`Backoff`] a [`Retry`] starts with: each wait is twice the one before, up to a longest
-/// wait, for a set number of attempts. [`Retry::attempts`], [`Retry::delay`] and
-/// [`Retry::max_delay`] change it.
+/// wait, for a set number of attempts. [`Retry::attempts`], [`Retry::delay`],
+/// [`Retry::max_delay`] and [`Retry::jitter`] change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Doubling {
     attempts: u32,
     delay: Duration,
     max_delay: Duration,
+    jitter: bool,
 }
 
 impl Backoff for Doubling {
@@ -108,13 +114,32 @@ impl Backoff for Doubling {
             attempts,
             delay,
             max_delay,
+            jitter,
         } = *self;
         (0..attempts.saturating_sub(1)).map(move |wait| {
-            delay
+            let wait = delay
                 .saturating_mul(2_u32.saturating_pow(wait))
-                .min(max_delay)
+                .min(max_delay);
+            if jitter { jittered(wait) } else { wait }
         })
     }
+}
+
+/// A time picked at random between half of `wait` and the whole of it.
+fn jittered(wait: Duration) -> Duration {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+
+    let half = wait / 2;
+    let Some(nanos) = u64::try_from(half.as_nanos())
+        .ok()
+        .filter(|nanos| *nanos > 0)
+    else {
+        return wait;
+    };
+    // Each `RandomState` has keys of its own, which makes its empty hash a random number
+    // without a dependency for one.
+    let random = RandomState::new().build_hasher().finish();
+    wait.saturating_sub(half) + Duration::from_nanos(random % nanos)
 }
 
 /// Whether `error` is one that may not happen the next time.
@@ -131,6 +156,7 @@ impl<T> Retry<T> {
                 attempts: 3,
                 delay: Duration::from_secs(1),
                 max_delay: Duration::from_secs(30),
+                jitter: false,
             },
             when: passing,
         }
@@ -153,6 +179,13 @@ impl<T, W> Retry<T, Doubling, W> {
     /// The longest a wait gets.
     pub fn max_delay(mut self, max_delay: Duration) -> Self {
         self.backoff.max_delay = max_delay;
+        self
+    }
+
+    /// Shortens each wait by a random amount, up to half of it, so that callers who failed
+    /// together don't all try again together.
+    pub fn jitter(mut self) -> Self {
+        self.backoff.jitter = true;
         self
     }
 }

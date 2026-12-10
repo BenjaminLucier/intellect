@@ -119,6 +119,30 @@ async fn the_wait_starts_at_the_delay_and_stops_growing_at_the_longest() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn jitter_shortens_each_wait_by_up_to_half() {
+    let mut waited = Vec::new();
+    for _ in 0..20 {
+        let model = Flaky::new(2);
+        let start = Instant::now();
+        Retry::new(&model)
+            .jitter()
+            .complete(&Request::default())
+            .await
+            .unwrap();
+        waited.push(start.elapsed());
+    }
+
+    // Without jitter the waits are 1s and 2s.
+    let (least, most) = (Duration::from_millis(1500), Duration::from_secs(3));
+    assert!(
+        waited.iter().all(|wait| (least..most).contains(wait)),
+        "{waited:?}"
+    );
+    waited.dedup();
+    assert!(waited.len() > 1, "every wait was the same: {waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn another_backoff_sets_the_waits_and_how_many_attempts_there_are() {
     let waits = || [30, 10, 20].into_iter().map(Duration::from_millis);
 

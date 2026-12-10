@@ -36,11 +36,11 @@ no async runtime and depends only on serde, `serde_json` and thiserror.
 
 Two wrappers ship behind the `tokio` feature. `Retry` tries a failed call again and `Timeout`
 gives up on a slow one; each wraps a model, an embedder, one tool or a set of tools, so every
-piece can have its own rule. `Retry::backoff` takes any iterator of waits, the backoffs of
-[backon](https://docs.rs/backon) included:
+piece can have its own rule. The waits double and can have jitter; `Retry::backoff` takes any
+iterator of waits in their place, the backoffs of [backon](https://docs.rs/backon) included:
 
 ```rust
-let model = Retry::new(Timeout::new(model, Duration::from_secs(30))).attempts(5);
+let model = Retry::new(Timeout::new(model, Duration::from_secs(30))).attempts(5).jitter();
 let agent = Agent::new(model).tool(Timeout::new(search, Duration::from_secs(10)));
 ```
 
