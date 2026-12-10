@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/BenjaminLucier/intellect/compare/v0.0.3...v0.0.4) - 2026-12-10
+
+### Added
+
+- add the tools of an MCP server ([#7](https://github.com/BenjaminLucier/intellect/pull/7))
+
 ## [0.0.3](https://github.com/BenjaminLucier/intellect/compare/v0.0.2...v0.0.3) - 2026-12-10
 
 ### Added
