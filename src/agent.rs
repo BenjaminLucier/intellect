@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 
 use crate::join::join_all;
 use crate::{
-    Assistant, Context, Decision, Error, Hook, Message, Model, One, Output, Persist, Request,
-    Thread, Tool, ToolCall, ToolResult, ToolSpec, Tools,
+    Assistant, Context, Decision, Delta, DeltaSink, Error, Hook, Message, Model, One, Output,
+    Persist, Request, Thread, Tool, ToolCall, ToolResult, ToolSpec, Tools,
 };
 
 /// How a run ended.
@@ -70,6 +70,7 @@ pub struct Agent<M, T = (), H = ()> {
     hooks: H,
     system: String,
     max_steps: usize,
+    streaming: bool,
     extra: Map<String, Value>,
 }
 
@@ -82,6 +83,7 @@ impl<M> Agent<M> {
             hooks: (),
             system: String::new(),
             max_steps: 32,
+            streaming: false,
             extra: Map::new(),
         }
     }
@@ -106,6 +108,14 @@ impl<M, T, H> Agent<M, T, H> {
         self
     }
 
+    /// Asks the model to stream, so that [`Hook::on_delta`] gets each reply piece by piece as
+    /// it is written.
+    #[must_use]
+    pub fn streaming(mut self) -> Self {
+        self.streaming = true;
+        self
+    }
+
     /// Sets a parameter that goes into every [`Request::extra`], such as a temperature.
     #[must_use]
     pub fn extra(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
@@ -126,6 +136,7 @@ impl<M, T, H> Agent<M, T, H> {
             hooks: self.hooks,
             system: self.system,
             max_steps: self.max_steps,
+            streaming: self.streaming,
             extra: self.extra,
         }
     }
@@ -138,6 +149,7 @@ impl<M, T, H> Agent<M, T, H> {
             hooks: (self.hooks, hook),
             system: self.system,
             max_steps: self.max_steps,
+            streaming: self.streaming,
             extra: self.extra,
         }
     }
@@ -277,7 +289,19 @@ impl<M: Model, T, H> Agent<M, T, H> {
                 extra: self.extra.clone(),
             };
             self.hooks.before_model(thread, &mut request).await?;
-            let mut response = self.model.complete(&request).await?;
+            let mut response = {
+                let mut sink = ToHooks {
+                    hooks: &self.hooks,
+                    thread,
+                };
+                if self.streaming {
+                    self.model.stream(&request, &mut sink).await?
+                } else {
+                    let response = self.model.complete(&request).await?;
+                    crate::model::whole(&response.message, &mut sink).await?;
+                    response
+                }
+            };
             self.hooks.after_model(thread, &mut response).await?;
 
             let Assistant {
@@ -373,6 +397,18 @@ impl<M: Model, T, H> Agent<M, T, H> {
         thread.messages.push(message);
         let message = thread.messages.last().expect("it was just pushed");
         self.hooks.on_message(thread, message).await
+    }
+}
+
+/// Hands each piece of a reply to the hooks.
+struct ToHooks<'a, H, S> {
+    hooks: &'a H,
+    thread: &'a Thread<S>,
+}
+
+impl<H: Hook<S>, S> DeltaSink for ToHooks<'_, H, S> {
+    async fn delta(&mut self, delta: Delta) -> Result<(), Error> {
+        self.hooks.on_delta(self.thread, &delta).await
     }
 }
 

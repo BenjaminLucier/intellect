@@ -5,7 +5,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Assistant, Embed, Error, Message, Model, Reasoning, Request, Response, ToolCall, Usage,
+    Assistant, Delta, DeltaSink, Embed, Error, Message, Model, Reasoning, Request, Response,
+    ToolCall, Usage,
 };
 
 /// A [`Model`] and [`Embed`] for any server that speaks the `OpenAI` chat completions and
@@ -33,6 +34,11 @@ use crate::{
 /// A reply's `reasoning` or `reasoning_content` text becomes [`Reasoning::text`], and its
 /// `reasoning_details`, where a server sends them, become [`Reasoning::data`] and are sent back
 /// with the message on later calls. The text alone is never sent back.
+///
+/// # Streaming
+///
+/// [`Model::stream`] asks the server for server-sent events and for the usage at the end
+/// (`stream_options.include_usage`). [`Model::complete`] asks for the reply in one piece.
 #[derive(Clone)]
 pub struct Completions {
     client: reqwest::Client,
@@ -69,7 +75,8 @@ impl Completions {
         self
     }
 
-    async fn post<O: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<O, Error> {
+    /// Posts `body` and returns the reply once the server has answered with a success status.
+    async fn send(&self, path: &str, body: &Value) -> Result<reqwest::Response, Error> {
         let mut call = self
             .client
             .post(format!("{}{path}", self.base_url))
@@ -79,13 +86,142 @@ impl Completions {
         }
         let reply = call.send().await.map_err(Error::model)?;
         let status = reply.status();
-        let text = reply.text().await.map_err(Error::model)?;
         if !status.is_success() {
+            let text = reply.text().await.map_err(Error::model)?;
             return Err(Error::model(format!(
                 "the server answered {status}: {text}"
             )));
         }
+        Ok(reply)
+    }
+
+    async fn post<O: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<O, Error> {
+        let reply = self.send(path, body).await?;
+        let text = reply.text().await.map_err(Error::model)?;
         serde_json::from_str(&text).map_err(Error::model)
+    }
+
+    /// The streaming form of the call: the reply comes as server-sent events, one line of JSON
+    /// for each piece.
+    async fn read_stream(
+        &self,
+        request: &Request,
+        sink: &mut impl DeltaSink,
+    ) -> Result<Response, Error> {
+        let mut body = chat_body(&self.model, request);
+        body["stream"] = true.into();
+        body["stream_options"] = json!({"include_usage": true});
+        let mut reply = self.send("/chat/completions", &body).await?;
+
+        let mut stream = Stream::default();
+        // Bytes that don't yet end a line. A line is only read whole, so a character that is
+        // split between two chunks is never read in half.
+        let mut waiting = Vec::new();
+        while let Some(bytes) = reply.chunk().await.map_err(Error::model)? {
+            waiting.extend_from_slice(&bytes);
+            while let Some(end) = waiting.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = waiting.drain(..=end).collect();
+                stream.line(&line, sink).await?;
+            }
+        }
+        stream.line(&waiting, sink).await?;
+        stream.finish()
+    }
+}
+
+/// A streamed reply as it builds up.
+#[derive(Default)]
+struct Stream {
+    /// Whether any event has come.
+    started: bool,
+    text: String,
+    reasoning: String,
+    details: Vec<Value>,
+    /// The tool calls by their index in the reply: id, name, and the arguments' JSON so far.
+    calls: Vec<(String, String, String)>,
+    usage: WireUsage,
+}
+
+impl Stream {
+    async fn line(&mut self, line: &[u8], sink: &mut impl DeltaSink) -> Result<(), Error> {
+        let line = std::str::from_utf8(line).map_err(Error::model)?.trim();
+        let Some(data) = line.strip_prefix("data:").map(str::trim_start) else {
+            return Ok(());
+        };
+        if data == "[DONE]" {
+            return Ok(());
+        }
+        let event: StreamEvent = serde_json::from_str(data).map_err(Error::model)?;
+        if let Some(error) = event.error {
+            return Err(Error::model(format!("the server sent an error: {error}")));
+        }
+        self.started = true;
+        if let Some(usage) = event.usage {
+            self.usage = usage;
+        }
+
+        let Some(delta) = event.choices.into_iter().next().map(|choice| choice.delta) else {
+            return Ok(());
+        };
+        let reasoning = [delta.reasoning, delta.reasoning_content]
+            .into_iter()
+            .flatten()
+            .find_map(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        if !reasoning.is_empty() {
+            self.reasoning.push_str(&reasoning);
+            sink.delta(Delta::Reasoning(reasoning)).await?;
+        }
+        if let Some(Value::Array(details)) = delta.reasoning_details {
+            self.details.extend(details);
+        }
+        let text = delta.content.unwrap_or_default();
+        if !text.is_empty() {
+            self.text.push_str(&text);
+            sink.delta(Delta::Text(text)).await?;
+        }
+        for call in delta.tool_calls.unwrap_or_default() {
+            if self.calls.len() <= call.index {
+                self.calls.resize_with(call.index + 1, Default::default);
+            }
+            let (id, name, arguments) = &mut self.calls[call.index];
+            id.push_str(&call.id.unwrap_or_default());
+            if let Some(function) = call.function {
+                name.push_str(&function.name.unwrap_or_default());
+                arguments.push_str(&function.arguments.unwrap_or_default());
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Response, Error> {
+        if !self.started {
+            return Err(Error::model("the stream ended before any reply came"));
+        }
+        let calls = self
+            .calls
+            .into_iter()
+            .map(|(id, name, arguments)| WireCall {
+                id,
+                function: WireFunction {
+                    name,
+                    arguments: Value::String(arguments),
+                },
+            });
+        let wire = WireAssistant {
+            content: Some(self.text),
+            tool_calls: Some(calls.collect()),
+            reasoning: (!self.reasoning.is_empty()).then_some(Value::String(self.reasoning)),
+            reasoning_content: None,
+            reasoning_details: (!self.details.is_empty()).then_some(Value::Array(self.details)),
+        };
+        Ok(Response {
+            message: wire.into(),
+            usage: Usage {
+                input_tokens: self.usage.prompt_tokens,
+                output_tokens: self.usage.completion_tokens,
+            },
+        })
     }
 }
 
@@ -118,6 +254,14 @@ impl Model for Completions {
                 output_tokens: usage.completion_tokens,
             },
         })
+    }
+
+    async fn stream(
+        &self,
+        request: &Request,
+        sink: &mut impl DeltaSink,
+    ) -> Result<Response, Error> {
+        self.read_stream(request, sink).await
     }
 }
 
@@ -266,6 +410,43 @@ struct WireUsage {
 }
 
 #[derive(Deserialize)]
+struct StreamEvent {
+    #[serde(default)]
+    choices: Vec<StreamChoice>,
+    usage: Option<WireUsage>,
+    error: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct StreamChoice {
+    #[serde(default)]
+    delta: WireDelta,
+}
+
+#[derive(Deserialize, Default)]
+struct WireDelta {
+    content: Option<String>,
+    tool_calls: Option<Vec<DeltaCall>>,
+    reasoning: Option<Value>,
+    reasoning_content: Option<Value>,
+    reasoning_details: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct DeltaCall {
+    #[serde(default)]
+    index: usize,
+    id: Option<String>,
+    function: Option<DeltaFunction>,
+}
+
+#[derive(Deserialize)]
+struct DeltaFunction {
+    name: Option<String>,
+    arguments: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct EmbeddingReply {
     data: Vec<Embedding>,
 }
@@ -296,6 +477,7 @@ impl From<WireAssistant> for Assistant {
                 // The format says a string of JSON; some servers send the object itself. What
                 // doesn't parse is passed on as it came, so the tool's own error reaches the model.
                 let arguments = match call.function.arguments {
+                    Value::String(text) if text.trim().is_empty() => json!({}),
                     Value::String(text) => {
                         serde_json::from_str(&text).unwrap_or(Value::String(text))
                     }

@@ -4,10 +4,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
+use std::time::Duration;
 
 use intellect::{
-    Assistant, Completions, Embed, Error, Message, Model, Output, Reasoning, Request, ToolCall,
-    ToolResult, ToolSpec, Usage,
+    Assistant, Completions, Delta, Embed, Error, Message, Model, Output, Reasoning, Request,
+    ToolCall, ToolResult, ToolSpec, Usage,
 };
 use serde_json::{Value, json};
 
@@ -19,7 +20,21 @@ struct Got {
 }
 
 /// A server on this machine that answers one request with `status` and `reply`.
-fn serve(status: u16, reply: Value) -> (String, Receiver<Got>) {
+fn serve(status: u16, reply: &Value) -> (String, Receiver<Got>) {
+    serve_parts(
+        status,
+        "application/json",
+        vec![reply.to_string().into_bytes()],
+    )
+}
+
+/// A server on this machine that answers one request with `status` and a body sent in `parts`,
+/// each in its own write.
+fn serve_parts(
+    status: u16,
+    content_type: &'static str,
+    parts: Vec<Vec<u8>>,
+) -> (String, Receiver<Got>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/v1/", listener.local_addr().unwrap());
     let (sender, receiver) = channel();
@@ -53,14 +68,19 @@ fn serve(status: u16, reply: Value) -> (String, Receiver<Got>) {
             body: serde_json::from_slice(&body).unwrap(),
         };
 
-        let reply = reply.to_string();
+        let length: usize = parts.iter().map(Vec::len).sum();
+        let stream = reader.get_mut();
         write!(
-            reader.get_mut(),
-            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
-             connection: close\r\n\r\n{reply}",
-            reply.len()
+            stream,
+            "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {length}\r\n\
+             connection: close\r\n\r\n"
         )
         .unwrap();
+        for part in parts {
+            stream.write_all(&part).unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
         sender.send(got).unwrap();
     });
     (address, receiver)
@@ -106,7 +126,7 @@ fn full_request(details: &Value) -> Request {
 async fn a_request_is_sent_and_a_reply_read_in_the_chat_completions_format() {
     let (address, got) = serve(
         200,
-        json!({
+        &json!({
             "choices": [{
                 "message": {
                     "role": "assistant",
@@ -191,7 +211,7 @@ async fn a_request_is_sent_and_a_reply_read_in_the_chat_completions_format() {
 async fn a_plain_reply_has_no_reasoning_and_no_key_is_sent_without_one() {
     let (address, got) = serve(
         200,
-        json!({"choices": [{"message": {"role": "assistant", "content": "Paris"}}]}),
+        &json!({"choices": [{"message": {"role": "assistant", "content": "Paris"}}]}),
     );
     let request = Request {
         messages: vec![Message::user("Capital of France?")],
@@ -213,9 +233,120 @@ async fn a_plain_reply_has_no_reasoning_and_no_key_is_sent_without_one() {
     );
 }
 
+/// A body of server-sent events, one for each of `events`, cut in two at `cut` bytes.
+fn events(events: &[&str], cut: usize) -> Vec<Vec<u8>> {
+    let body = events.join("\n\n") + "\n\n";
+    let (first, second) = body.as_bytes().split_at(cut.min(body.len()));
+    vec![first.to_vec(), second.to_vec()]
+}
+
+#[tokio::test]
+async fn a_streamed_reply_arrives_in_pieces_and_adds_up_to_the_whole() {
+    let lines = [
+        r#"data: {"choices":[{"delta":{"role":"assistant","reasoning":"Let me "}}]}"#,
+        r#"data: {"choices":[{"delta":{"reasoning":"look.","reasoning_details":[{"id":"r1"}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"content":"Caf"}}]}"#,
+        ": keep-alive",
+        r#"data: {"choices":[{"delta":{"content":"é at five."}}]}"#,
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"search","arguments":""}}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"query\":"}}]}}]}"#,
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"hours\"}"}},{"index":1,"id":"call_2","function":{"name":"clock","arguments":""}}]}}]}"#,
+        r#"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7}}"#,
+        "data: [DONE]",
+    ];
+    // The cut falls inside the two bytes of "é".
+    let cut = lines[..4].iter().map(|line| line.len() + 2).sum::<usize>()
+        + lines[4].find('é').unwrap()
+        + 1;
+    let (address, got) = serve_parts(200, "text/event-stream", events(&lines, cut));
+    let request = Request {
+        messages: vec![Message::user("When does the café close?")],
+        ..Request::default()
+    };
+
+    let mut deltas = Vec::new();
+    let response = Completions::new(address, "m")
+        .stream(&request, &mut deltas)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        deltas,
+        [
+            Delta::Reasoning("Let me ".into()),
+            Delta::Reasoning("look.".into()),
+            Delta::Text("Caf".into()),
+            Delta::Text("é at five.".into()),
+        ]
+    );
+    assert_eq!(
+        response.message,
+        Assistant {
+            text: "Café at five.".into(),
+            tool_calls: vec![
+                ToolCall::new("call_1", "search", json!({"query": "hours"})),
+                ToolCall::new("call_2", "clock", json!({})),
+            ],
+            reasoning: Some(Reasoning {
+                text: "Let me look.".into(),
+                data: Some(json!([{"id": "r1"}])),
+            }),
+        }
+    );
+    assert_eq!(
+        response.usage,
+        Usage {
+            input_tokens: 12,
+            output_tokens: 7
+        }
+    );
+    assert_eq!(
+        got.recv().unwrap().body,
+        json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "When does the café close?"}],
+            "stream": true,
+            "stream_options": {"include_usage": true}
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_error_in_a_stream_is_a_model_error() {
+    let lines = [
+        r#"data: {"choices":[{"delta":{"content":"Caf"}}]}"#,
+        r#"data: {"error":{"message":"overloaded"}}"#,
+    ];
+    let (address, _got) = serve_parts(200, "text/event-stream", events(&lines, 10));
+
+    let mut deltas = Vec::new();
+    let error = Completions::new(address, "m")
+        .stream(&Request::default(), &mut deltas)
+        .await
+        .unwrap_err();
+
+    assert_eq!(deltas, [Delta::Text("Caf".into())]);
+    let cause = std::error::Error::source(&error).unwrap().to_string();
+    assert!(cause.contains("overloaded"), "{cause}");
+}
+
+#[tokio::test]
+async fn a_stream_with_no_events_is_a_model_error() {
+    let (address, _got) = serve_parts(200, "text/event-stream", events(&["data: [DONE]"], 3));
+
+    let mut deltas = Vec::new();
+    let error = Completions::new(address, "m")
+        .stream(&Request::default(), &mut deltas)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Model(_)));
+    assert_eq!(deltas, []);
+}
+
 #[tokio::test]
 async fn an_error_status_is_a_model_error_with_the_servers_words() {
-    let (address, _got) = serve(429, json!({"error": {"message": "slow down"}}));
+    let (address, _got) = serve(429, &json!({"error": {"message": "slow down"}}));
 
     let error = Completions::new(address, "m")
         .complete(&Request::default())
@@ -234,7 +365,7 @@ async fn an_error_status_is_a_model_error_with_the_servers_words() {
 async fn vectors_come_back_in_the_order_of_the_texts() {
     let (address, got) = serve(
         200,
-        json!({"data": [
+        &json!({"data": [
             {"index": 1, "embedding": [0.0, 1.0]},
             {"index": 0, "embedding": [1.0, 0.0]}
         ]}),

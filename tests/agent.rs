@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{Script, call};
 use intellect::{
-    Agent, Assistant, Context, Decision, Error, FnTool, Hook, Message, Outcome, Request, Thread,
-    Tool, ToolCall, ToolResult, ToolSpec,
+    Agent, Assistant, Context, Decision, Delta, DeltaSink, Error, FnTool, Hook, Message, Model,
+    Outcome, Request, Response, Thread, Tool, ToolCall, ToolResult, ToolSpec,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -434,6 +434,98 @@ async fn hooks_see_every_step_in_order() {
             "error: the model call failed",
         ]
     );
+}
+
+/// A model that writes its reply a word at a time when asked to stream.
+struct Typist(&'static str);
+
+impl Model for Typist {
+    fn complete(&self, _: &Request) -> impl Future<Output = Result<Response, Error>> {
+        std::future::ready(Ok(Assistant::text(self.0).into()))
+    }
+
+    async fn stream(
+        &self,
+        request: &Request,
+        sink: &mut impl DeltaSink,
+    ) -> Result<Response, Error> {
+        for word in self.0.split_inclusive(' ') {
+            sink.delta(Delta::Text(word.to_owned())).await?;
+        }
+        self.complete(request).await
+    }
+}
+
+/// Keeps the deltas it is given, and fails on the word "stop".
+struct Shown<'a>(&'a std::sync::Mutex<Vec<String>>);
+
+impl<S> Hook<S> for Shown<'_> {
+    fn on_delta(&self, _: &Thread<S>, delta: &Delta) -> impl Future<Output = Result<(), Error>> {
+        let Delta::Text(text) = delta else {
+            return std::future::ready(Ok(()));
+        };
+        if text.trim() == "stop" {
+            return std::future::ready(Err(Error::hook("told to stop")));
+        }
+        self.0.lock().unwrap().push(text.clone());
+        std::future::ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn a_streaming_agent_gives_hooks_the_reply_piece_by_piece() {
+    let shown = std::sync::Mutex::new(Vec::new());
+    let agent = Agent::new(Typist("At five today."))
+        .hook(Shown(&shown))
+        .streaming();
+
+    let mut thread = Thread::new();
+    thread.user("When does the office close?");
+    let answer = agent.run(&mut thread).await.unwrap().done().unwrap();
+
+    assert_eq!(answer, "At five today.");
+    assert_eq!(*shown.lock().unwrap(), ["At ", "five ", "today."]);
+}
+
+#[tokio::test]
+async fn without_streaming_hooks_get_the_reply_in_one_piece() {
+    let shown = std::sync::Mutex::new(Vec::new());
+    let agent = Agent::new(Typist("At five today.")).hook(Shown(&shown));
+
+    let mut thread = Thread::new();
+    thread.user("When does the office close?");
+    agent.run(&mut thread).await.unwrap();
+
+    assert_eq!(*shown.lock().unwrap(), ["At five today."]);
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_stream_gives_its_reply_in_one_piece() {
+    let shown = std::sync::Mutex::new(Vec::new());
+    let model = Script::new([Assistant::text("At five today.")]);
+    let agent = Agent::new(&model).hook(Shown(&shown)).streaming();
+
+    let mut thread = Thread::new();
+    thread.user("When does the office close?");
+    agent.run(&mut thread).await.unwrap();
+
+    assert_eq!(*shown.lock().unwrap(), ["At five today."]);
+}
+
+#[tokio::test]
+async fn an_error_from_on_delta_stops_the_reply() {
+    let shown = std::sync::Mutex::new(Vec::new());
+    let agent = Agent::new(Typist("Please stop now"))
+        .hook(Shown(&shown))
+        .streaming();
+
+    let mut thread = Thread::new();
+    thread.user("Go.");
+    let error = agent.run(&mut thread).await.unwrap_err();
+
+    assert!(matches!(error, Error::Hook(_)));
+    assert_eq!(*shown.lock().unwrap(), ["Please "]);
+    assert_eq!(thread.messages.len(), 1, "the reply was not added");
 }
 
 #[tokio::test]

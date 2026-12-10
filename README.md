@@ -30,7 +30,8 @@ let answer = agent.run(&mut thread).await?.done()?;
 | `Store` | where threads are kept | `MemoryStore` |
 
 Everything else is built from these: wrap a `Model` or `Tools` for retries and fallbacks, add
-tools and hooks to an agent, and use a hook to change, refuse or pause any step. The core needs
+tools and hooks to an agent, and use a hook to change, refuse or pause any step. An agent built
+with `.streaming()` gives its hooks each reply as it is written (`Hook::on_delta`). The core needs
 no async runtime and depends only on serde, `serde_json` and thiserror.
 
 ## License
