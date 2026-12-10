@@ -7,7 +7,7 @@
 //! |---|---|---|
 //! | [`Model`] | one request in, one reply out | `Completions` (the `completions` feature) |
 //! | [`Embed`] | texts in, vectors out | `Completions` |
-//! | [`Tool`], [`Tools`] | what the model can call | [`FnTool`], [`SubAgent`] |
+//! | [`Tool`], [`Tools`] | what the model can call | [`FnTool`], [`SubAgent`], `Mcp` (the `mcp` feature) |
 //! | [`Hook`] | watches and steers a run | [`Persist`] |
 //! | [`Store`] | where threads are kept | [`MemoryStore`] |
 //!
@@ -31,6 +31,9 @@
 //!
 //! - `completions`, off by default: `Completions`, a [`Model`] and [`Embed`] for any server that
 //!   speaks the `OpenAI` chat completions format. Adds reqwest, which runs on Tokio.
+//! - `mcp`, off by default: `Mcp`, which gives an agent the tools of a Model Context Protocol
+//!   server, reached over HTTP or run as a command. Adds rmcp, the official SDK, which runs on
+//!   Tokio.
 //! - `schemars`, off by default: `tool` and `Agent::extract`, which work out JSON Schemas from
 //!   Rust types.
 //! - `tokio`, off by default: `Retry` and `Timeout`, which wrap a [`Model`], an [`Embed`], a
@@ -44,6 +47,8 @@ mod completions;
 mod error;
 mod hook;
 mod join;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod message;
 mod model;
 mod request;
@@ -61,12 +66,18 @@ pub use agent::{Agent, Outcome, SubAgent};
 pub use completions::Completions;
 pub use error::Error;
 pub use hook::{Decision, Hook};
+#[cfg(feature = "mcp")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mcp")))]
+pub use mcp::{Mcp, McpTools};
 pub use message::{Assistant, Message, Reasoning, ToolCall, ToolResult};
 pub use model::{Delta, DeltaSink, Embed, Model};
 pub use request::{Output, Request, Response, Usage};
 #[cfg(feature = "tokio")]
 #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
 pub use retry::{Backoff, Doubling, Retry};
+#[cfg(feature = "mcp")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mcp")))]
+pub use rmcp;
 pub use store::{MemoryStore, Persist, Store};
 pub use thread::{State, Thread};
 #[cfg(feature = "tokio")]

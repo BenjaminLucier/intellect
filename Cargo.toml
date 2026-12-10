@@ -2,8 +2,9 @@
 name = "intellect"
 version = "0.0.3"
 edition = "2024"
-# Async closures and `AsyncFn` (1.85). The MSRV job checks it; raised only in its own commit.
-rust-version = "1.85"
+# What rmcp, behind the `mcp` feature, needs. The MSRV job checks it; raised only in its own
+# commit.
+rust-version = "1.88"
 description = "A minimal, pluggable skeleton for building agentic applications in Rust."
 readme = "README.md"
 license = "MIT OR Apache-2.0"
@@ -30,17 +31,29 @@ rustdoc-args = ["--cfg", "docsrs"]
 # `Completions`: a client for any server that speaks the OpenAI chat completions and
 # embeddings formats. Adds reqwest, which needs a Tokio runtime to run on.
 completions = ["dep:reqwest"]
+# `Mcp`: the tools of a Model Context Protocol server, over HTTP or from a command. Adds rmcp,
+# the official SDK, which runs on Tokio.
+mcp = ["dep:reqwest", "dep:rmcp", "dep:tokio", "tokio/process"]
 # Derives a tool's parameters and a structured output's schema from a Rust type.
 schemars = ["dep:schemars"]
 # `Retry` and `Timeout`: wrappers for models and tools that wait, which takes a runtime's clock.
 tokio = ["dep:tokio"]
 
 [dependencies]
-# The HTTP client behind `Completions`. Default features are off to leave out HTTP/2, charset
-# decoding and system proxies.
+# The HTTP client behind `Completions`. `Mcp` names its error type, to find the status in a
+# failure of rmcp's HTTP transport, which is built on the same client. Default features are off
+# to leave out HTTP/2, charset decoding and system proxies.
 reqwest = { version = "0.13.5", default-features = false, features = [
     "json",
     "rustls",
+], optional = true }
+# The MCP client behind `Mcp`, and part of the public API: `McpTools` holds its running client.
+# Default features are off to leave out the server half and chrono.
+rmcp = { version = "3.13.0", default-features = false, features = [
+    "client",
+    "reqwest",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
 ], optional = true }
 # JSON Schemas from Rust types.
 schemars = { version = "1.2.3", optional = true }
@@ -50,15 +63,19 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 # The clock behind `Retry` and `Timeout`: sleeping between attempts and giving up on a call.
+# With the `mcp` feature, also the `Command` that runs a server.
 tokio = { version = "1.54.1", features = ["time"], optional = true }
 
 [dev-dependencies]
 # Checks that backon's backoffs fit `Retry::backoff`, in a test and a doc example. Not a
 # dependency of the library.
 backon = { version = "1.7.0", default-features = false }
+# The server half of rmcp, for an MCP server the tests of `Mcp` talk to in their own process.
+rmcp = { version = "3.13.0", default-features = false, features = ["server"] }
 # A runtime for the tests. The core of the library needs none.
-# `test-util` lets the retry and timeout tests run on a clock that doesn't wait.
-tokio = { version = "1.54.1", features = ["macros", "rt", "test-util", "time"] }
+# `test-util` lets the retry and timeout tests run on a clock that doesn't wait, and `io-util`
+# gives the MCP tests a pipe between a client and a server.
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "test-util", "time"] }
 
 [[test]]
 name = "completions"
@@ -67,6 +84,10 @@ required-features = ["completions"]
 [[test]]
 name = "live"
 required-features = ["completions", "schemars"]
+
+[[test]]
+name = "mcp"
+required-features = ["mcp"]
 
 [[test]]
 name = "retry"

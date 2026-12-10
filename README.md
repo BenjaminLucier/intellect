@@ -25,7 +25,7 @@ let answer = agent.run(&mut thread).await?.done()?;
 |---|---|---|
 | `Model` | one request in, one reply out | `Completions` (the `completions` feature) |
 | `Embed` | texts in, vectors out | `Completions` |
-| `Tool`, `Tools` | what the model can call | `FnTool`, `SubAgent` |
+| `Tool`, `Tools` | what the model can call | `FnTool`, `SubAgent`, `Mcp` (the `mcp` feature) |
 | `Hook` | watches and steers a run | `Persist` |
 | `Store` | where threads are kept | `MemoryStore` |
 
@@ -42,6 +42,18 @@ iterator of waits in their place, the backoffs of [backon](https://docs.rs/backo
 ```rust
 let model = Retry::new(Timeout::new(model, Duration::from_secs(30))).attempts(5).jitter();
 let agent = Agent::new(model).tool(Timeout::new(search, Duration::from_secs(10)));
+```
+
+The `mcp` feature gives an agent the tools of a
+[Model Context Protocol](https://modelcontextprotocol.io) server, reached over HTTP or run as a
+command. The client underneath is [rmcp](https://docs.rs/rmcp), the official SDK, re-exported as
+`intellect::rmcp` for the rest of the protocol. What `connect` returns is a set of tools like any
+other, so `Retry` and `Timeout` wrap it too:
+
+```rust
+let docs = Mcp::http("https://example.com/mcp").bearer(token).connect().await?;
+let files = Mcp::command(Command::new("my-mcp-server")).connect().await?;
+let agent = Agent::new(model).tools(Timeout::new(docs, Duration::from_secs(30))).tools(files);
 ```
 
 ## License

@@ -317,7 +317,7 @@ async fn a_retried_tool_fails_out_of_the_models_sight() {
             "Looks up the hours.",
             json!({"type": "object"}),
             async |_: Value| {
-                if calls.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
+                if calls.fetch_add(1, Ordering::Relaxed).is_multiple_of(2) {
                     return Err(Error::tool("the database was busy"));
                 }
                 Ok("Open until five.")

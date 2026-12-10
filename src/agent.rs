@@ -273,10 +273,10 @@ impl<M: Model, T, H> Agent<M, T, H> {
         let mut steps = 0;
         loop {
             let pending = thread.pending_calls();
-            if !pending.is_empty() {
-                if let Some(paused) = self.run_tools(thread, &pending, &specs).await? {
-                    return Ok(Outcome::Paused(paused));
-                }
+            if !pending.is_empty()
+                && let Some(paused) = self.run_tools(thread, &pending, &specs).await?
+            {
+                return Ok(Outcome::Paused(paused));
             }
 
             if steps == self.max_steps {
