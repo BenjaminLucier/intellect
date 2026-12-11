@@ -2,8 +2,8 @@
 ///
 /// The function's name is the tool's name, its doc comment is the description the model
 /// reads, and its parameters are what the model fills in, each described by its own doc
-/// comment. The function's name then stands for the tool, a value to give to
-/// [`Agent::tool`](crate::Agent::tool).
+/// comment. The tool is a unit struct named after the function, `add` giving `AddTool`, a
+/// value to give to [`Agent::tool`](crate::Agent::tool). The function stays as it was.
 ///
 /// ```
 /// use intellect::{Agent, Error, tool};
@@ -27,7 +27,7 @@
 ///     a + b
 /// }
 ///
-/// let agent = Agent::new(model).tool(add);
+/// let agent = Agent::new(model).tool(AddTool);
 /// ```
 ///
 /// # The function
@@ -68,10 +68,13 @@
 ///
 /// # What it writes
 ///
-/// A unit struct with the function's name and visibility that implements
-/// [`Tool`](crate::Tool). The function itself moves inside that implementation, so it can no
-/// longer be called by its name: call the tool, or keep the logic in a function of its own
-/// that the tool calls.
+/// A unit struct that implements [`Tool`](crate::Tool), with the function's visibility and
+/// doc comment. Its name is the function's in `UpperCamelCase` with `Tool` after it:
+/// `add_to_total` gives `AddToTotalTool`, and `r#move` gives `MoveTool`.
+///
+/// The function itself stays as it was written, without the attributes on its parameters, so
+/// it can still be called by its name, and its name is free for a `let` binding or a closure
+/// parameter elsewhere in the module.
 pub use intellect_macros::tool;
 
 /// What the code written by `#[tool]` calls. Not part of the public API.

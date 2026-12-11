@@ -62,6 +62,7 @@ description = "A minimal, pluggable skeleton for building agentic applications i
 readme = "README.md"
 license.workspace = true
 repository.workspace = true
+homepage = "https://benjaminlucier.github.io/intellect/"
 keywords = ["llm", "agent", "ai", "tools", "openai"]
 categories = ["api-bindings", "asynchronous"]
 # The package is the library, its tests, the README, the changelog and the licences.
@@ -117,6 +118,61 @@ tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util", 
 [[example]]
 name = "extract"
 required-features = ["completions", "schemars"]
+
+[[example]]
+name = "agent_loop"
+
+[[example]]
+name = "compaction"
+
+[[example]]
+name = "completions_client"
+required-features = ["completions"]
+
+[[example]]
+name = "embeddings"
+
+[[example]]
+name = "getting_started"
+required-features = ["schemars"]
+
+[[example]]
+name = "hooks"
+
+[[example]]
+name = "mcp_server"
+required-features = ["mcp"]
+
+[[example]]
+name = "models"
+
+[[example]]
+name = "retries"
+required-features = ["tokio"]
+
+[[example]]
+name = "stores"
+
+[[example]]
+name = "streaming"
+
+[[example]]
+name = "structured"
+required-features = ["schemars"]
+
+[[example]]
+name = "sub_agents"
+
+[[example]]
+name = "threads"
+
+[[example]]
+name = "tool_attribute"
+required-features = ["macros"]
+
+[[example]]
+name = "tools"
+required-features = ["schemars"]
 
 [[test]]
 name = "completions"

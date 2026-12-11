@@ -27,3 +27,19 @@ The repo is a workspace of two crates with one version: `intellect` at the root 
 the attribute writes calls `intellect::__private`, so the two change together.
 
 `just check` is the full gate.
+
+## Documentation
+
+The book is in `docs/` (`mdbook build docs` builds it), published at
+https://benjaminlucier.github.io/intellect/. It follows `logos:books`.
+
+- Docs and code change together: a change to behaviour, naming or design updates the book in the
+  same commit.
+- The book describes what's in the repository, not plans.
+- Code shown in the book lives in `examples/` and is pulled in with `{{#rustdoc_include}}` by
+  anchor, so `cargo check --all-targets` compiles it. Each example runs offline with a scripted
+  stand-in for a model, and `assert!`s what its page says.
+- Diagrams in Mermaid, without colours.
+- Links: relative between pages; from the book to the API docs on docs.rs
+  (`https://docs.rs/intellect/latest/intellect/...`);
+  absolute from rustdoc to the book (`https://benjaminlucier.github.io/intellect/...`).

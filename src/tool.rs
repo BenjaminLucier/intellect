@@ -1,4 +1,5 @@
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -101,6 +102,26 @@ pub trait Tool<S = ()> {
     async fn call(&self, context: &Context<'_, S>, arguments: Value) -> Result<String, Error>;
 }
 
+impl<S, T: Tool<S>> Tool<S> for &T {
+    fn spec(&self) -> ToolSpec {
+        (**self).spec()
+    }
+
+    async fn call(&self, context: &Context<'_, S>, arguments: Value) -> Result<String, Error> {
+        (**self).call(context, arguments).await
+    }
+}
+
+impl<S, T: Tool<S>> Tool<S> for Arc<T> {
+    fn spec(&self) -> ToolSpec {
+        (**self).spec()
+    }
+
+    async fn call(&self, context: &Context<'_, S>, arguments: Value) -> Result<String, Error> {
+        (**self).call(context, arguments).await
+    }
+}
+
 /// A set of tools: what an [`Agent`](crate::Agent) holds.
 ///
 /// Sets are built from other sets. `()` is the empty one, [`One`] holds a single [`Tool`], a
@@ -179,6 +200,36 @@ impl<S, T: Tools<S>> Tools<S> for Vec<T> {
             }
         }
         None
+    }
+}
+
+impl<S, T: Tools<S>> Tools<S> for &T {
+    fn specs(&self) -> Vec<ToolSpec> {
+        (**self).specs()
+    }
+
+    async fn call(
+        &self,
+        context: &Context<'_, S>,
+        name: &str,
+        arguments: &Value,
+    ) -> Option<Result<String, Error>> {
+        (**self).call(context, name, arguments).await
+    }
+}
+
+impl<S, T: Tools<S>> Tools<S> for Arc<T> {
+    fn specs(&self) -> Vec<ToolSpec> {
+        (**self).specs()
+    }
+
+    async fn call(
+        &self,
+        context: &Context<'_, S>,
+        name: &str,
+        arguments: &Value,
+    ) -> Option<Result<String, Error>> {
+        (**self).call(context, name, arguments).await
     }
 }
 

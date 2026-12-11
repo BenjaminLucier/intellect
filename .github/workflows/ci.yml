@@ -198,11 +198,33 @@ jobs:
           tool: cargo-hack
       - run: cargo hack clippy --workspace --feature-powerset --locked -- -D warnings
 
+  book:
+    name: Book
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The same three versions as docs.yml.
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4,mdbook-mermaid@0.17.1,mdbook-katex@0.10.0
+      - run: mdbook build docs
+      # Each example checks what the book says about it.
+      - name: Run the examples
+        run: for example in examples/*.rs; do cargo run --all-features --locked --example "$(basename "$example" .rs)"; done
+
   # The one check the ruleset requires, so jobs can change freely.
   ci:
     name: CI
     if: always()
-    needs: [fmt, clippy, test, msrv, docs, semver, package, deny, zizmor, features]
+    needs: [fmt, clippy, test, msrv, docs, semver, package, deny, zizmor, features, book]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

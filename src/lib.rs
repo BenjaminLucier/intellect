@@ -3,6 +3,9 @@
 //! The crate is a few traits and one small implementation of each. Everything else, from a data
 //! extractor to a coding harness, is put together from them.
 //!
+//! The [book](https://benjaminlucier.github.io/intellect/) explains each part, with examples
+//! that run; these pages are the reference for every item.
+//!
 //! | Trait | What it is | Shipped |
 //! |---|---|---|
 //! | [`Model`] | one request in, one reply out | `Completions` (the `completions` feature) |

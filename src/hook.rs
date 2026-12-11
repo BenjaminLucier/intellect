@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{Delta, Error, Message, Outcome, Request, Response, Thread, ToolCall, ToolResult};
 
 /// What a hook decides about a tool call.
@@ -163,6 +165,116 @@ pub trait Hook<S = ()> {
 }
 
 impl<S> Hook<S> for () {}
+
+impl<S, H: Hook<S>> Hook<S> for &H {
+    async fn on_start(&self, thread: &mut Thread<S>) -> Result<(), Error> {
+        (**self).on_start(thread).await
+    }
+
+    async fn before_model(
+        &self,
+        thread: &mut Thread<S>,
+        request: &mut Request,
+    ) -> Result<(), Error> {
+        (**self).before_model(thread, request).await
+    }
+
+    async fn on_delta(&self, thread: &Thread<S>, delta: &Delta) -> Result<(), Error> {
+        (**self).on_delta(thread, delta).await
+    }
+
+    async fn after_model(
+        &self,
+        thread: &mut Thread<S>,
+        response: &mut Response,
+    ) -> Result<(), Error> {
+        (**self).after_model(thread, response).await
+    }
+
+    async fn before_tool(
+        &self,
+        thread: &mut Thread<S>,
+        call: &mut ToolCall,
+    ) -> Result<Decision, Error> {
+        (**self).before_tool(thread, call).await
+    }
+
+    async fn after_tool(
+        &self,
+        thread: &mut Thread<S>,
+        call: &ToolCall,
+        result: &mut ToolResult,
+    ) -> Result<(), Error> {
+        (**self).after_tool(thread, call, result).await
+    }
+
+    async fn on_message(&self, thread: &Thread<S>, message: &Message) -> Result<(), Error> {
+        (**self).on_message(thread, message).await
+    }
+
+    async fn on_end(&self, thread: &mut Thread<S>, outcome: &Outcome) -> Result<(), Error> {
+        (**self).on_end(thread, outcome).await
+    }
+
+    async fn on_error(&self, thread: &mut Thread<S>, error: &Error) {
+        (**self).on_error(thread, error).await;
+    }
+}
+
+impl<S, H: Hook<S>> Hook<S> for Arc<H> {
+    async fn on_start(&self, thread: &mut Thread<S>) -> Result<(), Error> {
+        (**self).on_start(thread).await
+    }
+
+    async fn before_model(
+        &self,
+        thread: &mut Thread<S>,
+        request: &mut Request,
+    ) -> Result<(), Error> {
+        (**self).before_model(thread, request).await
+    }
+
+    async fn on_delta(&self, thread: &Thread<S>, delta: &Delta) -> Result<(), Error> {
+        (**self).on_delta(thread, delta).await
+    }
+
+    async fn after_model(
+        &self,
+        thread: &mut Thread<S>,
+        response: &mut Response,
+    ) -> Result<(), Error> {
+        (**self).after_model(thread, response).await
+    }
+
+    async fn before_tool(
+        &self,
+        thread: &mut Thread<S>,
+        call: &mut ToolCall,
+    ) -> Result<Decision, Error> {
+        (**self).before_tool(thread, call).await
+    }
+
+    async fn after_tool(
+        &self,
+        thread: &mut Thread<S>,
+        call: &ToolCall,
+        result: &mut ToolResult,
+    ) -> Result<(), Error> {
+        (**self).after_tool(thread, call, result).await
+    }
+
+    async fn on_message(&self, thread: &Thread<S>, message: &Message) -> Result<(), Error> {
+        (**self).on_message(thread, message).await
+    }
+
+    async fn on_end(&self, thread: &mut Thread<S>, outcome: &Outcome) -> Result<(), Error> {
+        (**self).on_end(thread, outcome).await
+    }
+
+    async fn on_error(&self, thread: &mut Thread<S>, error: &Error) {
+        (**self).on_error(thread, error).await;
+    }
+}
 
 impl<S, A: Hook<S>, B: Hook<S>> Hook<S> for (A, B) {
     async fn on_start(&self, thread: &mut Thread<S>) -> Result<(), Error> {
