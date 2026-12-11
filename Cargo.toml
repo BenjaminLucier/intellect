@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 # One version for both crates: `intellect` asks for exactly the `intellect-macros` it was
 # written with.
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 # What rmcp, behind the `mcp` feature, needs. The MSRV job checks it; raised only in its own
 # commit.
@@ -23,7 +23,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 ] }
 # The `#[tool]` attribute, behind the `macros` feature. The version is exact because the code
 # the attribute writes calls hidden functions of this crate.
-intellect-macros = { version = "=0.0.6", path = "macros" }
+intellect-macros = { version = "=0.0.7", path = "macros" }
 # The MCP client behind `Mcp`, and part of the public API: `McpTools` holds its running client.
 # Default features are off to leave out the server half and chrono.
 rmcp = { version = "3.13.0", default-features = false, features = [

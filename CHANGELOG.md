@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/BenjaminLucier/intellect/compare/v0.0.6...v0.0.7) - 2026-12-11
+
+### Added
+
+- [**breaking**] a book, #[tool] makes an XxxTool struct, and Hook and Tool can be borrowed ([#15](https://github.com/BenjaminLucier/intellect/pull/15))
+
+### Other
+
+- add a data extractor example ([#14](https://github.com/BenjaminLucier/intellect/pull/14))
+
 ## [0.0.6](https://github.com/BenjaminLucier/intellect/compare/v0.0.5...v0.0.6) - 2026-12-10
 
 ### Added
