@@ -41,7 +41,7 @@ struct Shown {
     reasoning: Mutex<Vec<String>>,
 }
 
-impl<S> Hook<S> for &Shown {
+impl<S> Hook<S> for Shown {
     fn on_delta(&self, _: &Thread<S>, delta: &Delta) -> impl Future<Output = Result<(), Error>> {
         match delta {
             Delta::Text(text) => self.text.lock().unwrap().push(text.clone()),

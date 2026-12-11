@@ -12,8 +12,15 @@ use crate::{
 pub enum Outcome {
     /// The model gave its answer: this text.
     Done(String),
-    /// A hook paused the run before these tool calls, the first of which it wants a person to
-    /// decide on. Run the thread again to go on.
+    /// A hook paused the run before these tool calls: every call of the model's last reply
+    /// that has no result yet, in order, as [`Thread::pending_calls`] returns them.
+    ///
+    /// Nothing in a batch of calls runs until every call in it has been decided, so the list
+    /// starts with the first call of the batch the hook paused in, which need not be the call
+    /// it paused on: a call a hook refused or let run before that is in the list too, and is
+    /// asked about again. The run doesn't say which call paused it; the hook does, by the rule
+    /// it decides with, or by recording the call's id where the program can read it, such as
+    /// the thread's state. Run the thread again to go on.
     Paused(Vec<ToolCall>),
     /// The model was called this many times and still wanted more tools.
     StepLimit(usize),
@@ -123,7 +130,7 @@ impl<M, T, H> Agent<M, T, H> {
         self
     }
 
-    /// Adds a tool.
+    /// Adds a tool. Pass `&tool` or an `Arc` to keep the tool while the agent holds it.
     pub fn tool<X>(self, tool: X) -> Agent<M, (T, One<X>), H> {
         self.tools(One(tool))
     }
@@ -141,7 +148,8 @@ impl<M, T, H> Agent<M, T, H> {
         }
     }
 
-    /// Adds a hook. Hooks run in the order they were added.
+    /// Adds a hook. Hooks run in the order they were added. Pass `&hook` or an `Arc` to keep
+    /// the hook, and read what it collects, while the agent holds it.
     pub fn hook<X>(self, hook: X) -> Agent<M, T, (H, X)> {
         Agent {
             model: self.model,
@@ -321,7 +329,7 @@ impl<M: Model, T, H> Agent<M, T, H> {
 
     /// Runs `calls` and adds their results to the thread. Calls next to each other run at the
     /// same time, except a sequential tool's, which run alone. Returns the calls that were
-    /// not run when a hook pauses.
+    /// not run when a hook pauses: the whole batch it paused in, and every call after it.
     async fn run_tools<S>(
         &self,
         thread: &mut Thread<S>,

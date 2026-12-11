@@ -6,12 +6,13 @@
 )]
 mod common;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{Script, call};
 use intellect::{
     Agent, Assistant, Context, Decision, Delta, DeltaSink, Error, FnTool, Hook, Message, Model,
-    Outcome, Request, Response, Thread, Tool, ToolCall, ToolResult, ToolSpec,
+    One, Outcome, Request, Response, Thread, Tool, ToolCall, ToolResult, ToolSpec, Tools,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -685,4 +686,79 @@ async fn an_answer_of_the_wrong_shape_is_a_json_error() {
         .await;
 
     assert!(matches!(invoice, Err(Error::Json(_))));
+}
+
+/// Runs a thread whose model calls `add` once, with `hook`.
+async fn logged_run(hook: impl Hook) {
+    let model = Script::new([
+        Assistant::calls([call("1", "add", json!({"a": 2, "b": 3}))]),
+        Assistant::text("5"),
+    ]);
+    let agent = Agent::new(&model).tool(add()).hook(hook);
+    let mut thread = Thread::new();
+    thread.user("What is 2 + 3?");
+    agent.run(&mut thread).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_hook_can_be_borrowed_or_shared() {
+    let owned = std::sync::Mutex::new(Vec::new());
+    logged_run(Log(&owned)).await;
+
+    let borrowed = std::sync::Mutex::new(Vec::new());
+    let hook = Log(&borrowed);
+    logged_run(&hook).await;
+    // The program still has the hook.
+    hook.note("after the run");
+
+    let shared = std::sync::Mutex::new(Vec::new());
+    let hook = Arc::new(Log(&shared));
+    logged_run(Arc::clone(&hook)).await;
+
+    let mut expected = owned.into_inner().unwrap();
+    assert_eq!(*shared.lock().unwrap(), expected);
+    expected.push("after the run".into());
+    assert_eq!(*borrowed.lock().unwrap(), expected);
+
+    // `on_delta` goes through too.
+    let shown = std::sync::Mutex::new(Vec::new());
+    let hook = Shown(&shown);
+    let agent = Agent::new(Typist("At five.")).hook(&hook).streaming();
+    let mut thread = Thread::new();
+    thread.user("When?");
+    agent.run(&mut thread).await.unwrap();
+    assert_eq!(*shown.lock().unwrap(), ["At ", "five."]);
+}
+
+/// Runs `agent` on a thread whose model calls `add` once, and returns the call's result.
+async fn added<T: Tools, H: Hook>(agent: Agent<&Script, T, H>) -> Vec<ToolResult> {
+    let mut thread = Thread::new();
+    thread.user("What is 2 + 3?");
+    agent.run(&mut thread).await.unwrap();
+    tool_results(&thread).into_iter().cloned().collect()
+}
+
+#[tokio::test]
+async fn a_tool_or_a_set_of_tools_can_be_borrowed_or_shared() {
+    let model = || {
+        Script::new([
+            Assistant::calls([call("1", "add", json!({"a": 2, "b": 3}))]),
+            Assistant::text("5"),
+        ])
+    };
+    let five = [ToolResult::ok("1", "5")];
+
+    let tool = add();
+    let script = model();
+    assert_eq!(added(Agent::new(&script).tool(&tool)).await, five);
+    let script = model();
+    assert_eq!(added(Agent::new(&script).tool(Arc::new(add()))).await, five);
+    // The program still has the tool.
+    assert_eq!(Tool::<()>::spec(&tool).name, "add");
+
+    let set = vec![One(add())];
+    let script = model();
+    assert_eq!(added(Agent::new(&script).tools(&set)).await, five);
+    let script = model();
+    assert_eq!(added(Agent::new(&script).tools(Arc::new(set))).await, five);
 }

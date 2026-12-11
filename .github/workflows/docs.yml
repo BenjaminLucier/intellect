@@ -1,0 +1,49 @@
+name: Docs
+
+# Publishes the book to https://benjaminlucier.github.io/intellect/ when a release is made, so the
+# book always describes the version on crates.io, whose API docs docs.rs has. release.yml calls it
+# after release-plz releases (a release made with GITHUB_TOKEN can't start a workflow of its own);
+# running it by hand publishes main as it is.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same three versions as the Book job in ci.yml.
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4,mdbook-mermaid@0.17.1,mdbook-katex@0.10.0
+      - run: mdbook build docs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/book
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # One deployment at a time; a newer one waits rather than cancelling one halfway through.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

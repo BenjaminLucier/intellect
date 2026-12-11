@@ -90,7 +90,7 @@ fn spec(tool: &impl Tool) -> ToolSpec {
 
 #[test]
 fn the_function_and_its_parameters_describe_the_tool() {
-    let spec = spec(&add);
+    let spec = spec(&AddTool);
 
     assert_eq!(spec.name, "add");
     assert_eq!(
@@ -108,7 +108,7 @@ fn the_function_and_its_parameters_describe_the_tool() {
 
 #[test]
 fn options_set_the_name_and_the_order_of_calls() {
-    let spec = spec(&greet);
+    let spec = spec(&GreetTool);
 
     assert_eq!(spec.name, "say_hello");
     assert!(spec.sequential);
@@ -118,17 +118,20 @@ fn options_set_the_name_and_the_order_of_calls() {
 
 #[tokio::test]
 async fn a_call_fills_the_parameters_and_returns_what_the_function_does() {
-    let sum = call(&add, (), json!({"a": 2, "b": 3})).await.unwrap();
+    let sum = call(&AddTool, (), json!({"a": 2, "b": 3})).await.unwrap();
     assert_eq!(sum, "5");
 
     // A string is given as it is, not as JSON.
-    let plain = call(&greet, (), json!({"name": "Ada"})).await.unwrap();
+    let plain = call(&GreetTool, (), json!({"name": "Ada"})).await.unwrap();
     assert_eq!(plain, "Hello, Ada!");
     let titled = json!({"name": "Ada", "title": "Countess"});
-    let titled = call(&greet, (), titled).await.unwrap();
+    let titled = call(&GreetTool, (), titled).await.unwrap();
     assert_eq!(titled, "Hello, Countess Ada!");
 
-    assert_eq!(call(&now, "any state", json!({})).await.unwrap(), "noon");
+    assert_eq!(
+        call(&NowTool, "any state", json!({})).await.unwrap(),
+        "noon"
+    );
 }
 
 #[tokio::test]
@@ -140,24 +143,24 @@ async fn a_tool_with_a_context_reads_and_writes_the_state() {
         state: &state,
     };
 
-    let total = add_to_total.call(&context, json!({"amount": 4})).await;
+    let total = AddToTotalTool.call(&context, json!({"amount": 4})).await;
 
     assert_eq!(total.unwrap(), "18");
     assert_eq!(state.get(|total| *total), 18);
     assert_eq!(
-        Tool::<i64>::spec(&add_to_total).parameters["required"],
+        Tool::<i64>::spec(&AddToTotalTool).parameters["required"],
         json!(["amount"])
     );
 }
 
 #[tokio::test]
 async fn a_result_is_the_output_or_the_tools_failure() {
-    assert_eq!(spec(&look_up).parameters["required"], json!(["where"]));
+    assert_eq!(spec(&LookUpTool).parameters["required"], json!(["where"]));
 
-    let found = call(&look_up, (), json!({"where": {"city": "Paris"}})).await;
+    let found = call(&LookUpTool, (), json!({"where": {"city": "Paris"}})).await;
     assert_eq!(found.unwrap(), r#"{"country":"France"}"#);
 
-    let lost = call(&look_up, (), json!({"where": {"city": "Atlantis"}})).await;
+    let lost = call(&LookUpTool, (), json!({"where": {"city": "Atlantis"}})).await;
     let Err(Error::Tool(cause)) = lost else {
         panic!("not a tool error: {lost:?}");
     };
@@ -166,7 +169,44 @@ async fn a_result_is_the_output_or_the_tools_failure() {
 
 #[tokio::test]
 async fn arguments_that_do_not_fit_are_a_json_error() {
-    let wrong = call(&add, (), json!({"a": "two", "b": 3})).await;
+    let wrong = call(&AddTool, (), json!({"a": "two", "b": 3})).await;
 
     assert!(matches!(wrong, Err(Error::Json(_))), "{wrong:?}");
+}
+
+/// Doubles a number.
+#[tool]
+fn double(
+    /// The number, with the function's name.
+    double: i64,
+) -> i64 {
+    double * 2
+}
+
+/// Says which way to go.
+#[tool]
+fn r#move() -> &'static str {
+    "north"
+}
+
+#[tokio::test]
+async fn the_function_stays_as_it_was_and_its_name_is_free() {
+    // The function can still be called.
+    assert_eq!(add(2, 3).await, 5);
+    assert_eq!(greet("Ada".into(), None), "Hello, Ada!");
+
+    // A binding or a parameter may have the function's name.
+    let add = 2;
+    let greet = |now: i64| now + add;
+    assert_eq!(greet(1), 3);
+
+    // A parameter may have it too.
+    assert_eq!(
+        call(&DoubleTool, (), json!({"double": 4})).await.unwrap(),
+        "8"
+    );
+
+    // A raw name loses its `r#`.
+    assert_eq!(spec(&MoveTool).name, "move");
+    assert_eq!(call(&MoveTool, (), json!({})).await.unwrap(), "north");
 }

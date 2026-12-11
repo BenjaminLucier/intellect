@@ -1,0 +1,11 @@
+/* A section's number, from heading-numbers.js, in the heading and in the sidebar. */
+.heading-number {
+	margin-inline-end: 0.5em;
+	font-variant-numeric: tabular-nums;
+}
+
+/* In the page the number is a label, quieter than the title. The variable is mdBook's, set by
+   each theme. */
+main .heading-number {
+	color: var(--sidebar-non-existant);
+}

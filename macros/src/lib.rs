@@ -5,11 +5,12 @@
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 use syn::parse::Parser;
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Error, Expr, FnArg, GenericArgument, Ident, ItemFn, Lit, LitStr, Meta, Pat,
-    PathArguments, ReturnType, Type, Visibility,
+    PathArguments, ReturnType, Type,
 };
 
 /// Makes a tool of a function: see `intellect::tool`.
@@ -85,16 +86,17 @@ fn expand(options: TokenStream, function: TokenStream) -> Result<TokenStream, Er
         state,
     } = parameters(&mut function)?;
 
-    let visibility = std::mem::replace(&mut function.vis, Visibility::Inherited);
-    let tool = function.sig.ident.clone();
-    let name = options.name.unwrap_or_else(|| tool.to_string());
+    let visibility = &function.vis;
+    let function_name = &function.sig.ident;
+    let tool = tool_name(function_name);
+    let name = options
+        .name
+        .unwrap_or_else(|| function_name.unraw().to_string());
     let (generics, state, context) = match state {
         Some(state) => (quote!(), state, format_ident!("context")),
         None => (quote!(<__S>), quote!(__S), format_ident!("_context")),
     };
     let sequential = options.sequential.then(|| quote!(.sequential()));
-    let fallible =
-        returns_result(&function.sig.output).then(|| quote!(.map_err(::intellect::Error::tool)?));
     let private = quote!(::intellect::__private);
     let serde = LitStr::new("::intellect::__private::serde", Span::call_site());
     let schemars = LitStr::new("::intellect::__private::schemars", Span::call_site());
@@ -102,41 +104,22 @@ fn expand(options: TokenStream, function: TokenStream) -> Result<TokenStream, Er
     let names: Vec<&Ident> = fields.iter().map(|field| &field.name).collect();
     let kinds = fields.iter().map(|field| &field.kind);
 
-    // The call, as an `async fn` for a function that is one, and as a plain function that
-    // returns a finished future for one that isn't.
-    let signature = quote! {
-        call(
-            &self,
-            #context: &::intellect::Context<'_, #state>,
-            arguments: #private::Value,
-        )
-    };
-    let output = quote!(::core::result::Result<::std::string::String, ::intellect::Error>);
-    let unpack = quote!(let __ToolArguments { #(#names,)* } = #private::arguments(arguments)?;);
-    let call = if function.sig.asyncness.is_some() {
-        quote! {
-            async fn #signature -> #output {
-                #unpack
-                let output = #tool(#(#passed),*).await #fallible;
-                #private::output(output)
-            }
-        }
-    } else {
-        quote! {
-            fn #signature -> impl ::core::future::Future<Output = #output> {
-                let run = || -> #output {
-                    #unpack
-                    let output = #tool(#(#passed),*) #fallible;
-                    #private::output(output)
-                };
-                ::core::future::ready(run())
-            }
-        }
-    };
+    let call = call(&function, &context, &state, &passed);
 
+    let link = format!(
+        " The tool made of [`{}`] by `#[tool]`:",
+        function_name.unraw()
+    );
     Ok(quote! {
+        #[allow(
+            clippy::needless_pass_by_value,
+            reason = "a tool owns the arguments the model gave it"
+        )]
+        #function
+
+        #[doc = #link]
+        #[doc = ""]
         #(#documentation)*
-        #[allow(non_camel_case_types, reason = "the tool has the name of its function")]
         #[derive(Clone, Copy, Debug)]
         #visibility struct #tool;
 
@@ -147,12 +130,6 @@ fn expand(options: TokenStream, function: TokenStream) -> Result<TokenStream, Er
             struct __ToolArguments {
                 #(#(#attributes)* #names: #kinds,)*
             }
-
-            #[allow(
-                clippy::needless_pass_by_value,
-                reason = "a tool owns the arguments the model gave it"
-            )]
-            #function
 
             impl #generics ::intellect::Tool<#state> for #tool {
                 fn spec(&self) -> ::intellect::ToolSpec {
@@ -170,12 +147,81 @@ fn expand(options: TokenStream, function: TokenStream) -> Result<TokenStream, Er
     })
 }
 
+/// The tool's `call`: an `async fn` for a function that is one, and a plain function that
+/// returns a finished future for one that isn't.
+fn call(function: &ItemFn, context: &Ident, state: &TokenStream, passed: &[Passed]) -> TokenStream {
+    let function_name = &function.sig.ident;
+    let private = quote!(::intellect::__private);
+    let fallible =
+        returns_result(&function.sig.output).then(|| quote!(.map_err(::intellect::Error::tool)?));
+    let signature = quote! {
+        call(
+            &self,
+            #context: &::intellect::Context<'_, #state>,
+            arguments: #private::Value,
+        )
+    };
+    let output = quote!(::core::result::Result<::std::string::String, ::intellect::Error>);
+    // The arguments stay in a struct, so that a parameter can't hide the function by its name.
+    let unpack = quote!(let __arguments: __ToolArguments = #private::arguments(arguments)?;);
+    let passed = passed.iter().map(|argument| match argument {
+        Passed::Context => quote!(#context),
+        Passed::Field(field) => quote!(__arguments.#field),
+    });
+    if function.sig.asyncness.is_some() {
+        quote! {
+            async fn #signature -> #output {
+                #unpack
+                let output = #function_name(#(#passed),*).await #fallible;
+                #private::output(output)
+            }
+        }
+    } else {
+        quote! {
+            fn #signature -> impl ::core::future::Future<Output = #output> {
+                let run = || -> #output {
+                    #unpack
+                    let output = #function_name(#(#passed),*) #fallible;
+                    #private::output(output)
+                };
+                ::core::future::ready(run())
+            }
+        }
+    }
+}
+
+/// What the function is called with, for one parameter.
+enum Passed {
+    /// The call's context.
+    Context,
+    /// The argument of this name from the model.
+    Field(Ident),
+}
+
+/// The name of the struct that is the tool: the function's name in `UpperCamelCase`, with
+/// `Tool` after it, so that `add_to_total` gives `AddToTotalTool`.
+fn tool_name(function: &Ident) -> Ident {
+    let mut name: String = function
+        .unraw()
+        .to_string()
+        .split('_')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        })
+        .collect();
+    name.push_str("Tool");
+    Ident::new(&name, function.span())
+}
+
 /// The parameters of the function.
 struct Parameters {
     /// Those the model fills in.
     fields: Vec<Field>,
     /// What the function is called with, in its order.
-    passed: Vec<TokenStream>,
+    passed: Vec<Passed>,
     /// The state of the context, where the function takes one.
     state: Option<TokenStream>,
 }
@@ -196,7 +242,7 @@ fn parameters(function: &mut ItemFn) -> Result<Parameters, Error> {
                 let message = "a tool takes the context once";
                 return Err(Error::new(parameter.span(), message));
             }
-            passed.push(quote!(context));
+            passed.push(Passed::Context);
             continue;
         }
         let Pat::Ident(pattern) = &*parameter.pat else {
@@ -204,7 +250,7 @@ fn parameters(function: &mut ItemFn) -> Result<Parameters, Error> {
             return Err(Error::new(parameter.pat.span(), message));
         };
         let name = pattern.ident.clone();
-        passed.push(quote!(#name));
+        passed.push(Passed::Field(name.clone()));
         fields.push(Field {
             // A doc comment can't stay on a function's parameter.
             attributes: std::mem::take(&mut parameter.attrs),

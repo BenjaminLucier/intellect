@@ -1,0 +1,50 @@
+# The book: `mdbook build docs` writes it to docs/book/ (ignored by git), and
+# .github/workflows/docs.yml publishes it to https://benjaminlucier.github.io/intellect/.
+
+[book]
+title = "intellect"
+authors = ["Benjamin Lucier"]
+description = "A minimal, pluggable skeleton for building agentic applications in Rust."
+language = "en"
+src = "src"
+
+# Code blocks are edition 2015 unless told otherwise; the crate's own examples are 2024.
+[rust]
+edition = "2024"
+
+# A chapter in SUMMARY.md with no file is a build error, not a blank page.
+[build]
+create-missing = false
+
+[output.html]
+# The book is served from /intellect/, so the 404 page links from there.
+site-url = "/intellect/"
+git-repository-url = "https://github.com/BenjaminLucier/intellect"
+edit-url-template = "https://github.com/BenjaminLucier/intellect/edit/main/docs/{path}"
+# Mermaid's two files come from `mdbook-mermaid install docs`; run it again after upgrading
+# mdbook-mermaid. heading-numbers.js numbers each chapter's sections (5.1, 5.1.1, ...), in the page
+# and in the sidebar; book.css styles those numbers.
+additional-js = ["mermaid.min.js", "mermaid-init.js", "heading-numbers.js"]
+additional-css = ["book.css"]
+
+# The Rust Playground has only the most popular crates, not this one, so examples can't run there.
+# Pages pull them in from examples/ with `{{#rustdoc_include}}`, which hides the lines outside the
+# anchor; the eye button shows the whole program, and `cargo run --example <name>` runs it.
+[output.html.playground]
+runnable = false
+
+# A page that moves or is renamed leaves a redirect behind, so old links still land:
+# "/old-name.html" = "new-name.html"
+[output.html.redirect]
+
+# Diagrams, from ```mermaid blocks.
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
+# Maths: `$...$` inline, `$$...$$` on lines of their own, rendered to HTML at build time (no
+# JavaScript in the page). It runs after `links`, so it also sees text pulled in with
+# `{{#include}}`. MathML goes alongside the HTML, so screen readers read the maths. Invalid TeX
+# fails the build.
+[preprocessor.katex]
+after = ["links"]
+output = "htmlAndMathml"

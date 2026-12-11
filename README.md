@@ -3,6 +3,9 @@
 A minimal, pluggable skeleton for building agentic applications in Rust: a few traits, and
 small default implementations of each. Text only.
 
+[Book](https://benjaminlucier.github.io/intellect/) · [API docs](https://docs.rs/intellect) ·
+[Contributing](CONTRIBUTING.md)
+
 ```sh
 cargo add intellect --features completions,schemars
 ```
@@ -69,6 +72,8 @@ let agent = Agent::new(model).hook(Summarize::new(cheap_model, 40));
 
 With the `macros` feature, `#[tool]` makes a tool of a function: its name and doc comment
 describe the tool, and its parameters, with their own doc comments, are what the model fills in.
+The tool is a unit struct named after the function, here `AddTool`, and the function stays as it
+was.
 
 ```rust
 /// Adds two whole numbers.
@@ -82,7 +87,7 @@ async fn add(
     a + b
 }
 
-let agent = Agent::new(model).tool(add);
+let agent = Agent::new(model).tool(AddTool);
 ```
 
 The `mcp` feature gives an agent the tools of a
