@@ -1,5 +1,8 @@
 [workspace]
 changelog_update = true
+# Publish only when a release PR merges, so a version bumped by hand (a breaking change in a
+# 0.x crate) waits for the release PR and its changelog instead of publishing on merge.
+release_always = false
 # cargo-semver-checks decides the bump from the real API, so a breaking
 # change without `!` is still caught.
 semver_check = true
