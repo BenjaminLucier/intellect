@@ -4,18 +4,6 @@ A minimal framework for agentic applications in Rust: traits for completions, to
 structured output, hooks and persistence, with one small implementation of each. Text only.
 A published library, so the public API and semver matter.
 
-## Standards
-
-This repo follows the logos plugin (`~/Code/logos/plugin`). Load the skill before touching
-its area:
-
-- `logos:rust`: edition, lints, layout, errors, native `async fn` in traits.
-- `logos:open-source`: profile `rust-lib` (licences, CI, releases, GitHub settings).
-- `logos:conventions`: 100 columns, justfile recipe names.
-- `logos:testing`: what to test; the public API is tested in `tests/`.
-
-Sibling crates with the same shape: `~/Code/evaluate`, `~/Code/recommend`, `~/Code/predict`.
-
 ## Rules of the crate
 
 - Few dependencies. Each one needs a reason written beside it in `Cargo.toml`.
@@ -31,7 +19,7 @@ the attribute writes calls `intellect::__private`, so the two change together.
 ## Documentation
 
 The book is in `docs/` (`mdbook build docs` builds it), published at
-https://benjaminlucier.github.io/intellect/. It follows `logos:books`.
+https://benjaminlucier.github.io/intellect/.
 
 - Docs and code change together: a change to behaviour, naming or design updates the book in the
   same commit.
