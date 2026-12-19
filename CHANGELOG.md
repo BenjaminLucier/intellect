@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/BenjaminLucier/intellect/compare/v0.0.7...v0.0.8) - 2026-12-19
+
+### Added
+
+- [**breaking**] extract takes a check and asks again for an answer it can't use ([#19](https://github.com/BenjaminLucier/intellect/pull/19))
+
 ## [0.0.7](https://github.com/BenjaminLucier/intellect/compare/v0.0.6...v0.0.7) - 2026-12-11
 
 ### Added
