@@ -48,6 +48,11 @@ pub enum Error {
     #[error("the JSON did not fit the type asked for")]
     Json(#[source] Cause),
 
+    /// The check given to [`Agent::extract`](crate::Agent::extract) refused the answer, for this
+    /// reason, and no re-asks were left.
+    #[error("the answer was rejected: {0}")]
+    Rejected(String),
+
     /// The run made this many model calls without finishing.
     #[error("the run did not finish in {0} steps")]
     StepLimit(usize),

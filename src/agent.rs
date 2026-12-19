@@ -77,12 +77,13 @@ pub struct Agent<M, T = (), H = ()> {
     hooks: H,
     system: String,
     max_steps: usize,
+    max_reasks: usize,
     streaming: bool,
     extra: Map<String, Value>,
 }
 
 impl<M> Agent<M> {
-    /// An agent with no tools, no hooks, no system prompt and a limit of 32 steps.
+    /// An agent with no tools, no hooks, no system prompt, a limit of 32 steps and one re-ask.
     pub fn new(model: M) -> Self {
         Self {
             model,
@@ -90,6 +91,7 @@ impl<M> Agent<M> {
             hooks: (),
             system: String::new(),
             max_steps: 32,
+            max_reasks: 1,
             streaming: false,
             extra: Map::new(),
         }
@@ -112,6 +114,15 @@ impl<M, T, H> Agent<M, T, H> {
     #[must_use]
     pub fn max_steps(mut self, max_steps: usize) -> Self {
         self.max_steps = max_steps;
+        self
+    }
+
+    /// Sets how many times [`Agent::extract`] may ask again for an answer it couldn't use:
+    /// one that isn't JSON of the type, or that the check refused. Zero takes the first answer
+    /// or fails.
+    #[must_use]
+    pub fn max_reasks(mut self, max_reasks: usize) -> Self {
+        self.max_reasks = max_reasks;
         self
     }
 
@@ -143,6 +154,7 @@ impl<M, T, H> Agent<M, T, H> {
             hooks: self.hooks,
             system: self.system,
             max_steps: self.max_steps,
+            max_reasks: self.max_reasks,
             streaming: self.streaming,
             extra: self.extra,
         }
@@ -157,6 +169,7 @@ impl<M, T, H> Agent<M, T, H> {
             hooks: (self.hooks, hook),
             system: self.system,
             max_steps: self.max_steps,
+            max_reasks: self.max_reasks,
             streaming: self.streaming,
             extra: self.extra,
         }
@@ -201,48 +214,100 @@ impl<M: Model, T, H> Agent<M, T, H> {
         self.run_for(thread, None).await
     }
 
-    /// Runs the thread and reads the answer as an `O`. `schema` is the JSON Schema of `O`,
-    /// which the model is told to fit.
+    /// Runs the thread and reads the answer as an `O`, which `check` must accept. `schema` is
+    /// the JSON Schema of `O`, which the model is told to fit.
+    ///
+    /// `check` is for what a schema can't say: a field that repeats itself, a total that
+    /// doesn't add up. It returns `Err` with the problem, written for the model. When the answer
+    /// isn't an `O`, or `check` refuses it, the problem is added to the thread as a user message
+    /// and the thread is run again, up to [`Agent::max_reasks`] times. Each of those runs is a
+    /// run of its own to the hooks, with its own step limit. Pass `|_| Ok(())` to take any `O`.
     ///
     /// # Errors
     ///
-    /// As [`Agent::run`]; [`Error::Paused`] or [`Error::StepLimit`] when the run didn't
-    /// finish; and [`Error::Json`] when the answer isn't an `O`.
-    pub async fn extract_with<S, O>(
+    /// As [`Agent::run`]; [`Error::Paused`] or [`Error::StepLimit`] when a run didn't finish;
+    /// and, once no re-asks are left, [`Error::Json`] when the answer isn't an `O` and
+    /// [`Error::Rejected`] when `check` refuses it.
+    pub async fn extract_with<S, O, C>(
         &self,
         thread: &mut Thread<S>,
         schema: Value,
+        check: C,
     ) -> Result<O, Error>
     where
         T: Tools<S>,
         H: Hook<S>,
         O: DeserializeOwned,
+        C: Fn(&O) -> Result<(), String>,
     {
         let output = Output {
             name: "output".into(),
             schema,
         };
-        let answer = self.run_for(thread, Some(&output)).await?.done()?;
-        serde_json::from_str(&answer).map_err(Error::json)
+        let mut reasks = self.max_reasks;
+        loop {
+            let answer = self.run_for(thread, Some(&output)).await?.done()?;
+            let problem = match serde_json::from_str(&answer) {
+                Ok(value) => match check(&value) {
+                    Ok(()) => return Ok(value),
+                    Err(problem) if reasks == 0 => return Err(Error::Rejected(problem)),
+                    Err(problem) => format!("Your answer was not accepted: {problem}"),
+                },
+                Err(error) if reasks == 0 => return Err(Error::json(error)),
+                Err(error) => format!("Your answer doesn't fit the schema: {error}"),
+            };
+            reasks -= 1;
+            thread.user(format!("{problem}\nAnswer again, in full."));
+        }
     }
 
-    /// Runs the thread and reads the answer as an `O`, whose schema the model is told to fit.
+    /// Runs the thread and reads the answer as an `O`, which `check` must accept. The model is
+    /// told the schema of `O`.
     ///
     /// The schema is the strict form providers want: every object lists all its properties as
     /// required and allows no others, so an `Option` field comes back as `null`, not left out.
+    ///
+    /// ```
+    /// use intellect::{Agent, Error, Model, Thread};
+    /// use schemars::JsonSchema;
+    /// use serde::Deserialize;
+    ///
+    /// /// A fact, as the source states it.
+    /// #[derive(Deserialize, JsonSchema)]
+    /// struct Fact {
+    ///     statement: String,
+    ///     /// The sentence of the source the fact comes from.
+    ///     quote: String,
+    /// }
+    ///
+    /// async fn fact(agent: &Agent<impl Model>, source: &str) -> Result<Fact, Error> {
+    ///     let mut thread = Thread::new();
+    ///     thread.user(source);
+    ///     agent
+    ///         .extract(&mut thread, |fact: &Fact| {
+    ///             if source.contains(&fact.quote) {
+    ///                 Ok(())
+    ///             } else {
+    ///                 Err("the quote isn't in the source; quote it word for word".into())
+    ///             }
+    ///         })
+    ///         .await
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
     /// As [`Agent::extract_with`].
     #[cfg(feature = "schemars")]
     #[cfg_attr(docsrs, doc(cfg(feature = "schemars")))]
-    pub async fn extract<S, O>(&self, thread: &mut Thread<S>) -> Result<O, Error>
+    pub async fn extract<S, O, C>(&self, thread: &mut Thread<S>, check: C) -> Result<O, Error>
     where
         T: Tools<S>,
         H: Hook<S>,
         O: DeserializeOwned + schemars::JsonSchema,
+        C: Fn(&O) -> Result<(), String>,
     {
-        self.extract_with(thread, crate::tool::strict_schema_of::<O>())
+        self.extract_with(thread, crate::tool::strict_schema_of::<O>(), check)
             .await
     }
 

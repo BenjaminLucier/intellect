@@ -42,7 +42,7 @@ async fn a_tool_and_an_answer_get_their_schemas_from_their_types() {
     let agent = Agent::new(&model).tool(add);
     let mut thread = Thread::new();
     thread.user("What is 2 + 3?");
-    let sum: Sum = agent.extract(&mut thread).await.unwrap();
+    let sum: Sum = agent.extract(&mut thread, |_| Ok(())).await.unwrap();
 
     assert_eq!(sum, Sum { sum: 5 });
     let output = model.requests()[0].output.clone().unwrap();
@@ -71,7 +71,10 @@ async fn an_answer_gets_a_strict_schema_and_an_optional_field_may_be_null() {
     )]);
     let mut thread = Thread::new();
     thread.user("Where do bad coordinates end up?");
-    let place: Place = Agent::new(&model).extract(&mut thread).await.unwrap();
+    let place: Place = Agent::new(&model)
+        .extract(&mut thread, |_| Ok(()))
+        .await
+        .unwrap();
 
     assert_eq!(place.population, None);
     let schema = model.requests()[0].output.clone().unwrap().schema;

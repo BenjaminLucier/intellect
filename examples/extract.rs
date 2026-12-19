@@ -91,6 +91,24 @@ impl Model for StandIn {
     }
 }
 
+/// Refuses an invoice whose total is less than its lines come to: a misread number, most
+/// likely. The schema can't say this, so the model is told and asked again.
+fn check(invoice: &Invoice) -> Result<(), String> {
+    let lines: f64 = invoice
+        .lines
+        .iter()
+        .map(|line| line.quantity * line.unit_price)
+        .sum();
+    if invoice.total + 0.005 < lines {
+        return Err(format!(
+            "the total, {:.2}, is less than the lines come to before tax, {lines:.2}; \
+             read the numbers again",
+            invoice.total
+        ));
+    }
+    Ok(())
+}
+
 /// Asks the model what the invoice in `text` says.
 async fn read(model: impl Model, text: String) -> Result<Invoice, intellect::Error> {
     let agent = Agent::new(model).system(
@@ -99,7 +117,7 @@ async fn read(model: impl Model, text: String) -> Result<Invoice, intellect::Err
     );
     let mut thread = Thread::new();
     thread.user(text);
-    agent.extract(&mut thread).await
+    agent.extract(&mut thread, check).await
 }
 
 #[tokio::main(flavor = "current_thread")]

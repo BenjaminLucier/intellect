@@ -660,7 +660,7 @@ async fn a_structured_answer_is_read_into_a_type() {
     let mut thread = Thread::new();
     thread.user("Invoice A-17, total 120.50.");
     let invoice: Invoice = agent
-        .extract_with(&mut thread, schema.clone())
+        .extract_with(&mut thread, schema.clone(), |_| Ok(()))
         .await
         .unwrap();
 
@@ -675,17 +675,92 @@ async fn a_structured_answer_is_read_into_a_type() {
 }
 
 #[tokio::test]
-async fn an_answer_of_the_wrong_shape_is_a_json_error() {
-    let model = Script::new([Assistant::text("It is invoice A-17.")]);
+async fn an_answer_of_the_wrong_shape_is_asked_for_again_then_is_a_json_error() {
+    let model = Script::new([
+        Assistant::text("It is invoice A-17."),
+        Assistant::text("Invoice A-17, as I said."),
+    ]);
     let agent = Agent::new(&model);
 
     let mut thread = Thread::new();
     thread.user("Invoice A-17.");
     let invoice = agent
-        .extract_with::<_, Invoice>(&mut thread, json!({}))
+        .extract_with::<_, Invoice, _>(&mut thread, json!({}), |_| Ok(()))
         .await;
 
     assert!(matches!(invoice, Err(Error::Json(_))));
+    assert_eq!(model.requests().len(), 2);
+    let Message::User { text } = &thread.messages[2] else {
+        panic!("expected the re-ask, got {:?}", thread.messages[2]);
+    };
+    assert!(text.starts_with("Your answer doesn't fit the schema: "));
+}
+
+#[tokio::test]
+async fn without_re_asks_the_first_answer_decides() {
+    let model = Script::new([Assistant::text("It is invoice A-17.")]);
+    let agent = Agent::new(&model).max_reasks(0);
+
+    let mut thread = Thread::new();
+    thread.user("Invoice A-17.");
+    let invoice = agent
+        .extract_with::<_, Invoice, _>(&mut thread, json!({}), |_| Ok(()))
+        .await;
+
+    assert!(matches!(invoice, Err(Error::Json(_))));
+    assert_eq!(model.requests().len(), 1);
+}
+
+/// Refuses an invoice without a total.
+fn has_total(invoice: &Invoice) -> Result<(), String> {
+    if invoice.total > 0.0 {
+        Ok(())
+    } else {
+        Err("the total is zero; read it again".into())
+    }
+}
+
+#[tokio::test]
+async fn an_answer_the_check_refuses_is_asked_for_again() {
+    let model = Script::new([
+        Assistant::text(r#"{"number": "A-17", "total": 0}"#),
+        Assistant::text(r#"{"number": "A-17", "total": 120.5}"#),
+    ]);
+    let agent = Agent::new(&model);
+
+    let mut thread = Thread::new();
+    thread.user("Invoice A-17, total 120.50.");
+    let invoice = agent
+        .extract_with(&mut thread, json!({}), has_total)
+        .await
+        .unwrap();
+
+    assert_eq!(invoice.total, 120.5);
+    assert_eq!(
+        thread.messages[2],
+        Message::user(
+            "Your answer was not accepted: the total is zero; read it again\n\
+             Answer again, in full."
+        )
+    );
+    // The second request carries the refused answer and the problem.
+    assert_eq!(model.requests()[1].messages.len(), 3);
+}
+
+#[tokio::test]
+async fn an_answer_the_check_still_refuses_is_rejected() {
+    let refused = || Assistant::text(r#"{"number": "A-17", "total": 0}"#);
+    let model = Script::new([refused(), refused(), refused()]);
+    let agent = Agent::new(&model).max_reasks(2);
+
+    let mut thread = Thread::new();
+    thread.user("Invoice A-17, total 120.50.");
+    let invoice = agent.extract_with(&mut thread, json!({}), has_total).await;
+
+    assert!(
+        matches!(&invoice, Err(Error::Rejected(problem)) if problem == "the total is zero; read it again")
+    );
+    assert_eq!(model.requests().len(), 3);
 }
 
 /// Runs a thread whose model calls `add` once, with `hook`.

@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use intellect::{Agent, Assistant, Error, Model, Request, Response, Thread};
+use intellect::{Agent, Assistant, Error, Message, Model, Request, Response, Thread};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
@@ -67,7 +67,7 @@ async fn main() -> Result<(), Error> {
 
     let mut thread = Thread::new();
     thread.user("Budget review moved to Monday the 14th of December 2026.");
-    let meeting: Meeting = agent.extract(&mut thread).await?;
+    let meeting: Meeting = agent.extract(&mut thread, |_| Ok(())).await?;
 
     assert_eq!(meeting.topic, "budget review");
     assert_eq!(meeting.day, "2026-12-14");
@@ -87,16 +87,48 @@ async fn main() -> Result<(), Error> {
     let mut thread = Thread::new();
     thread.user("Rank the three drafts.");
     let schema = json!({"type": "array", "items": {"type": "integer"}});
-    let ranks: Vec<u32> = Agent::new(&model).extract_with(&mut thread, schema).await?;
+    let ranks: Vec<u32> = Agent::new(&model)
+        .extract_with(&mut thread, schema, |_| Ok(()))
+        .await?;
     assert_eq!(ranks, [3, 1, 2]);
     // ANCHOR_END: extract_with
+
+    // ANCHOR: check
+    let model = Script::new([
+        Assistant::text(r#"{"topic": "budget review", "day": "Monday", "room": null}"#),
+        Assistant::text(r#"{"topic": "budget review", "day": "2026-12-14", "room": null}"#),
+    ]);
+    let mut thread = Thread::new();
+    thread.user("Budget review moved to Monday the 14th of December 2026.");
+    let meeting: Meeting = Agent::new(&model)
+        .extract(&mut thread, |meeting: &Meeting| {
+            let digits = meeting.day.bytes().filter(u8::is_ascii_digit).count();
+            if digits == 8 && meeting.day.len() == 10 {
+                Ok(())
+            } else {
+                Err(format!("\"{}\" isn't a day as YYYY-MM-DD", meeting.day))
+            }
+        })
+        .await?;
+
+    assert_eq!(meeting.day, "2026-12-14");
+    // The problem went to the model as a user message, between its two answers.
+    assert_eq!(
+        thread.messages[2],
+        Message::user(
+            "Your answer was not accepted: \"Monday\" isn't a day as YYYY-MM-DD\n\
+             Answer again, in full."
+        )
+    );
+    // ANCHOR_END: check
 
     // ANCHOR: wrong_shape
     let model = Script::new([Assistant::text("It's on Monday.")]);
     let mut thread = Thread::new();
     thread.user("When is the budget review?");
     let error = Agent::new(&model)
-        .extract::<_, Meeting>(&mut thread)
+        .max_reasks(0)
+        .extract::<_, Meeting, _>(&mut thread, |_| Ok(()))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Json(_)));

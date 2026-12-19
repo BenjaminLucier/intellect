@@ -43,6 +43,20 @@ Hooks run one at a time and hold the thread alone, so they can change its messag
 freely. `Agent::hook` adds a hook; hooks run in the order they were added. `()` is the hook that
 does nothing, and a pair `(A, B)` runs `A` then `B`.
 
+## A hook that never waits
+
+The methods are `async fn`s, so a hook can wait on a database or a network call. Most hooks don't,
+and clippy's pedantic `unused_async_trait_impl` lint flags an `async fn` that never awaits. A
+method can be written as a plain `fn` that returns a ready future instead, which is what the lint
+asks for:
+
+```rust,ignore
+{{#rustdoc_include ../../examples/hooks.rs:ready}}
+```
+
+The `async fn` form works just as well. Where the lint is on and the `async fn` form is clearer,
+turn the lint off for the module or the crate with one `#![expect]`, not on each method.
+
 ## Adding to a request
 
 A change to the request in `before_model` lasts for that one call; a change to the thread stays.

@@ -179,7 +179,7 @@ async fn it_calls_two_tools_in_one_reply() {
 async fn it_extracts_a_typed_answer() {
     let mut thread = Thread::new();
     thread.user("Which city is the Eiffel Tower in?");
-    let city: City = agent().extract(&mut thread).await.unwrap();
+    let city: City = agent().extract(&mut thread, |_| Ok(())).await.unwrap();
 
     assert_eq!(city.name, "Paris");
     assert_eq!(city.country, "France");

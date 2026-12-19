@@ -99,6 +99,7 @@ run again as it is.
 |---|---|---|
 | `system` | the system prompt | empty |
 | `max_steps` | how many times one run may call the model | 32 |
+| `max_reasks` | how many times `extract` asks again for an answer it couldn't use ([Structured answers](structured.md#checking-the-answer)) | 1 |
 | `extra` | a parameter in every request's `extra` | none |
 | `streaming` | asks the model to stream its replies | off |
 
