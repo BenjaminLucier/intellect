@@ -2,11 +2,11 @@
 //!
 //! The model is told the shape of [`Invoice`], worked out from the type, and its answer is
 //! read back into one. With a model's URL, name and key in the environment, it asks that model;
-//! give the text on standard input, or none to use the sample:
+//! give the path of a file with the text, or none to use the sample:
 //!
 //! ```sh
 //! INTELLECT_URL=https://api.anthropic.com/v1/ INTELLECT_MODEL=claude-haiku-5-5 \
-//!     INTELLECT_KEY=... cargo run --example extract --features completions,schemars < invoice.txt
+//!     INTELLECT_KEY=... cargo run --example extract --features completions,schemars -- invoice.txt
 //! ```
 //!
 //! Without `INTELLECT_URL`, a stand-in gives the answer a model should give for the sample, so the
@@ -17,9 +17,8 @@
     reason = "the stand-in for a model answers at once"
 )]
 
-use std::env;
 use std::error::Error;
-use std::io::{IsTerminal, Read, stdin};
+use std::{env, fs};
 
 use intellect::{Agent, Assistant, Completions, Model, Request, Response, Thread};
 use schemars::JsonSchema;
@@ -122,13 +121,10 @@ async fn read(model: impl Model, text: String) -> Result<Invoice, intellect::Err
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let mut text = String::new();
-    if !stdin().is_terminal() {
-        stdin().read_to_string(&mut text)?;
-    }
-    if text.trim().is_empty() {
-        SAMPLE.clone_into(&mut text);
-    }
+    let text = match env::args().nth(1) {
+        Some(path) => fs::read_to_string(path)?,
+        None => SAMPLE.to_owned(),
+    };
 
     let offline = env::var("INTELLECT_URL").is_err();
     let invoice = if offline {
