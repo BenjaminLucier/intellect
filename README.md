@@ -49,7 +49,7 @@ struct Invoice {
     total: f64,
 }
 
-let invoice: Invoice = agent.extract(&mut thread).await?;
+let invoice: Invoice = agent.extract(&mut thread, |_| Ok(())).await?;
 ```
 
 Two wrappers ship behind the `tokio` feature. `Retry` tries a failed call again and `Timeout`

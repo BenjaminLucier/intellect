@@ -7,7 +7,9 @@
 )]
 
 use std::collections::VecDeque;
+use std::future::{Future, ready};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use intellect::{
     Agent, Assistant, Decision, Error, FnTool, Hook, Message, Model, Outcome, Request, Response,
@@ -74,6 +76,24 @@ impl<S> Hook<S> for Retrieve {
     }
 }
 // ANCHOR_END: retrieve
+
+// ANCHOR: ready
+/// Counts the model calls. It never waits, so it returns a ready future in place of being an
+/// `async fn`.
+#[derive(Default)]
+struct Calls(AtomicUsize);
+
+impl<S> Hook<S> for Calls {
+    fn after_model(
+        &self,
+        _: &mut Thread<S>,
+        _: &mut Response,
+    ) -> impl Future<Output = Result<(), Error>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        ready(Ok(()))
+    }
+}
+// ANCHOR_END: ready
 
 // ANCHOR: guard
 /// Refuses to delete anything, and pauses before a payment until a person approves it.
@@ -191,5 +211,13 @@ async fn main() -> Result<(), Error> {
         ]
     );
     // ANCHOR_END: resume
+
+    let model = Script::new([Assistant::text("At five.")]);
+    let calls = Calls::default();
+    let agent = Agent::new(&model).hook(&calls);
+    let mut thread = Thread::new();
+    thread.user("When does the office close?");
+    agent.run(&mut thread).await?;
+    assert_eq!(calls.0.load(Ordering::Relaxed), 1);
     Ok(())
 }
